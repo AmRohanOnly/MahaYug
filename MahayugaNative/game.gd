@@ -1,9 +1,14 @@
 extends Node3D
 
+var guard=0.0
+var counter_cd=0.0
+var dais:Node3D
+var field:Node3D
 var player: Node3D
 var model: Node3D
 var skeleton: Skeleton3D
-var rest_rotations := {}
+const Motion=preload('res://motion.gd')
+var animator
 var weapon: Node3D
 var camera: Camera3D
 var ui: Control
@@ -85,42 +90,50 @@ func _ready() -> void:
 	var settings := Environment.new()
 	settings.background_mode=Environment.BG_SKY
 	var sky := Sky.new()
-	var sky_material := PanoramaSkyMaterial.new()
-	sky_material.panorama=load("res://assets/sky.png")
+	var sky_material=ShaderMaterial.new()
+	sky_material.shader=preload("res://horizon.gdshader")
+	sky_material.set_shader_parameter("painting",load("res://assets/sky.png"))
 	sky.sky_material=sky_material
 	settings.sky=sky
 	settings.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR
 	settings.ambient_light_color=Color("a3b9e9")
-	settings.ambient_light_energy=.35
+	settings.ambient_light_energy=.24
 	settings.tonemap_mode=Environment.TONE_MAPPER_FILMIC
 	settings.fog_enabled=true
-	settings.fog_density=.003
+	settings.fog_density=.019
 	settings.fog_sky_affect=0.0
-	settings.fog_light_color=Color("9b90b5")
+	settings.fog_light_color=Color("766084")
+	settings.adjustment_enabled=true
+	settings.adjustment_contrast=1.11
+	settings.adjustment_saturation=1.06
 	settings.glow_enabled=true
 	env.environment=settings
 	add_child(env)
 	var sun := DirectionalLight3D.new()
 	sunlight=sun
-	sun.rotation_degrees=Vector3(-32,-40,0)
+	sun.rotation_degrees=Vector3(-43,-28,0)
 	sun.light_color=Color("ffe0b2")
-	sun.light_energy=1.0
+	sun.light_energy=1.34
 	sun.shadow_enabled=true
 	sun.directional_shadow_max_distance=35
 	add_child(sun)
 	var rim := DirectionalLight3D.new()
 	rim.rotation_degrees=Vector3(-24,140,0)
 	rim.light_color=Color("75b6ff")
-	rim.light_energy=.7
+	rim.light_energy=1.48
 	add_child(rim)
+	field=Node3D.new()
+	add_child(field)
+	var existing=get_children()
 	build_world()
+	for child in get_children():
+		if child not in existing:child.reparent(field)
+	shrine()
 	player=Node3D.new()
 	add_child(player)
 	model=load("res://assets/shiva.glb").instantiate()
 	player.add_child(model)
 	skeleton=find_skeleton(model)
-	if skeleton:
-		for i in skeleton.get_bone_count():rest_rotations[i]=skeleton.get_bone_pose_rotation(i)
 	weapon=load("res://assets/trident.glb").instantiate()
 	player.add_child(weapon)
 	weapon.position=Vector3(-.48,.08,.08)
@@ -128,6 +141,10 @@ func _ready() -> void:
 	camera.fov=43
 	add_child(camera)
 	build_ui()
+	if "--verify" in OS.get_cmdline_user_args():
+		set_process(false)
+		await verify()
+		return
 	var stream := AudioStreamGenerator.new()
 	stream.mix_rate=22050
 	audio=AudioStreamPlayer.new()
@@ -149,10 +166,15 @@ func _ready() -> void:
 		spawn_wave()
 		await get_tree().create_timer(2).timeout
 		get_viewport().get_texture().get_image().save_png("user://boss.png")
+		cast(1)
+		await get_tree().create_timer(.22).timeout
+		get_viewport().get_texture().get_image().save_png("user://strike.png")
+		for id in [1,2,3]:
+			select(id)
+			await get_tree().create_timer(.55).timeout
+			get_viewport().get_texture().get_image().save_png("user://hero%d.png" % id)
 		get_tree().quit()
-	if "--verify" in OS.get_cmdline_user_args():
-		set_process(false)
-		await verify()
+
 
 func find_skeleton(n: Node) -> Skeleton3D:
 	if n is Skeleton3D:return n
@@ -160,25 +182,6 @@ func find_skeleton(n: Node) -> Skeleton3D:
 		var found=find_skeleton(child)
 		if found:return found
 	return null
-
-func palace(pos: Vector3, size: float) -> void:
-	var root := Node3D.new()
-	root.position=pos
-	root.scale=Vector3.ONE*size
-	add_child(root)
-	for level in range(4):
-		var w=4.6-level*.8
-		box(root,Vector3(0,level*2+.4,0),Vector3(w,.45,w),metal)
-		box(root,Vector3(0,level*2+1.2,0),Vector3(w-.5,1.6,w-.5),dark)
-		for s in [-1,1]:
-			for i in range(5):
-				var x=(i-2)*w/5
-				cylinder(root,Vector3(x,level*2+1.3,s*(w-.3)/2),.09,.065,1.6,metal,8)
-		for i in range(8):
-			var a=i*TAU/8
-			cylinder(root,Vector3(cos(a)*w*.5,level*2+2.1,sin(a)*w*.5),.35,0,.8,metal,8)
-	cylinder(root,Vector3(0,9.2,0),1.1,0,3,metal,12)
-	cylinder(root,Vector3(0,11,0),.12,0,1,metal,8)
 
 func build_world() -> void:
 	for i in range(4):cylinder(self,Vector3(0,-.3-i*.25,0),13+i*.35,13+i*.35,.3,stone,64)
@@ -195,7 +198,7 @@ func build_world() -> void:
 	mm.instance_count=positions.size()
 	for i in positions.size():
 		mm.set_instance_transform(i,Transform3D(Basis(),positions[i]))
-		mm.set_instance_color(i,Color(.62,.58,.65).darkened(randf()*.2))
+		mm.set_instance_color(i,Color(.32,.28,.35).darkened(randf()*.2))
 	var tiles := MultiMeshInstance3D.new()
 	tiles.multimesh=mm
 	var tilemat=mat(Color.WHITE)
@@ -221,30 +224,14 @@ func build_world() -> void:
 			l.light_energy=1.5
 			l.omni_range=4
 			add_child(l)
-	for i in range(12):
-		var a=i*TAU/12
-		var p=Vector3(sin(a)*35,-3,cos(a)*35)
-		palace(p,.8+float(i%3)*.3)
-		cylinder(self,p-Vector3.UP*5,1,6,10,dark,7)
-		if i%2==0:
-			var water=mat(Color(.3,.7,.95,.6),.15,.2)
-			water.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
-			box(self,p+Vector3(3,-7,0),Vector3(.7,16,.08),water)
-	palace(Vector3(0,-1,-25),2)
-	# Repeated pillars form a ceremonial entrance with visible depth.
-	for side in [-1,1]:
-		for j in range(6):
-			var p=Vector3(side*5,0,-13-j*2.3)
-			cylinder(self,p+Vector3.UP*.2,.52,.52,.4,metal,8)
-			cylinder(self,p+Vector3.UP*2.2,.3,.24,4,stone,12)
-			for h in [.6,3.6,4.0]:cylinder(self,p+Vector3.UP*h,.4,.4,.16,metal,12)
-	box(self,Vector3(0,4.3,-13),Vector3(11,.55,1),stone)
 func style(bg: Color, border: Color) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
 	s.bg_color=bg
 	s.border_color=border
-	s.set_border_width_all(1)
-	s.set_corner_radius_all(6)
+	s.set_border_width_all(2)
+	s.shadow_color=Color("07041c99")
+	s.shadow_size=7
+	s.set_corner_radius_all(13)
 	s.content_margin_left=18
 	s.content_margin_right=18
 	s.content_margin_top=10
@@ -276,6 +263,7 @@ func button(parent: Control,text: String,rect: Rect2,fn: Callable) -> Button:
 	return b
 
 func effect(p: Vector3, radius: float) -> void:
+	if "--verify" in OS.get_cmdline_user_args():return
 	var m=mat(Color("75eaff"))
 	m.emission_enabled=true
 	m.emission=Color("22aaff")
@@ -290,11 +278,6 @@ func effect(p: Vector3, radius: float) -> void:
 
 func held(code: Key, touch: String) -> float:
 	return 1.0 if Input.is_physical_key_pressed(code) or touch_keys.get(touch,false) else 0.0
-
-func pose(name: String, rotation: Vector3) -> void:
-	if not skeleton:return
-	var index=skeleton.find_bone(name)
-	if index>=0:skeleton.set_bone_pose_rotation(index,rest_rotations[index]*Quaternion.from_euler(rotation))
 
 func _process(dt: float) -> void:
 	clock+=dt
@@ -313,31 +296,13 @@ func _process(dt: float) -> void:
 			tone_phase+=TAU*(90+tone_left*500)/22050
 			tone_left-=1.0/22050
 	if mode=="lobby":
-		camera.position=Vector3(0,1.40,4.28)
-		camera.look_at(Vector3(0,1.05,0))
+		camera.position=Vector3(.24,1.37,4.57)
+		camera.look_at(Vector3(0,1.17,0))
 		if running:player.rotation.y+=dt*.45
 	elif mode=="game" and not paused:
 		battle(dt)
 	else:return
-	var cycle=sin(clock*10)*.52 if mode=="game" and running else 0.0
-	pose("thigh-1",Vector3(cycle,0,0));pose("thigh1",Vector3(-cycle,0,0))
-	pose("shin-1",Vector3(max(0,-cycle)*.7,0,0));pose("shin1",Vector3(max(0,cycle)*.7,0,0))
-	pose("chest",Vector3(0,sin(attack/.6*PI)*.55 if attack>0 else sin(clock*1.6)*.015,0))
-	pose("arm-1",Vector3(-cycle*.2-.35*sin(attack*5),0,-.12));pose("arm1",Vector3(cycle*.2,0,.12))
-	var swing=sin(attack/.6*PI) if attack>0 else 0.0
-	weapon.rotation.x=swing*1.22
-	var grip=Vector3(-.553,1.146,.235)
-	if skeleton:
-		var hand=skeleton.find_bone("forearm-1")
-		if hand>=0:
-			var skinning=skeleton.get_bone_global_pose(hand)*skeleton.get_bone_global_rest(hand).affine_inverse()
-			grip=player.to_local(skeleton.to_global(skinning*grip))
-	weapon.position=grip-weapon.basis*Vector3(0,1.065,0)
-	model.position.y=abs(cycle)*.025+sin(jump/.72*PI)*1.25
-
-
-
-
+	animator.tick(dt,attack,.56 if hero==2 else .44,combo,jump/.72,dodge/.33)
 
 const NOTES=[146.83,220.0,293.66,261.63,220.0,196.0,164.81,196.0]
 const NAMES=["Shiva","Vishnu","Hanuman","Durga"]
@@ -403,35 +368,94 @@ func sphere(parent,p,s,m):
 	obj.scale=s
 	return obj
 
+var armour_mesh:ArrayMesh
+
+func fitted_mesh(src):
+	if armour_mesh:return armour_mesh
+	# Store the bind pose coordinates separately from the animated surface.
+	armour_mesh=ArrayMesh.new()
+	for i in src.get_surface_count():
+		var arrays=src.surface_get_arrays(i)
+		var material=src.surface_get_material(i)
+		if material and material.resource_name=="Indigo skin":
+			var pattern=PackedVector2Array()
+			for v in arrays[Mesh.ARRAY_VERTEX]:pattern.append(Vector2(v.x,v.y))
+			arrays[Mesh.ARRAY_TEX_UV2]=pattern
+		armour_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+		armour_mesh.surface_set_material(i,material)
+	return armour_mesh
+
 func dress(body,id):
 	if id==0:return
 	for part in body.find_children("*","MeshInstance3D",true,false):
+		part.mesh=fitted_mesh(part.mesh)
 		for i in part.mesh.get_surface_count():
 			var original=part.mesh.surface_get_material(i)
 			if not original:continue
 			match original.resource_name:
-				"Indigo skin":part.set_surface_override_material(i,mat(Color(SKIN[id])))
+				"Indigo skin":
+					var fitted=ShaderMaterial.new()
+					fitted.shader=preload("res://armour.gdshader")
+					fitted.set_shader_parameter("skin_color",Color(SKIN[id]))
+					fitted.set_shader_parameter("fabric",Color(CLOTH[id]))
+					fitted.set_shader_parameter("sleeves",id!=2)
+					part.set_surface_override_material(i,fitted)
 				"Tiger hide":part.set_surface_override_material(i,mat(Color(CLOTH[id]),.1))
 	var head=Vector3(0,1.82,0)
 	var silk=mat(Color(CLOTH[id]))
 	if id==3:
+		for side in [-1,1]:
+			for row in 4:
+				var lock=sphere(body,Vector3(side*(.115+row*.017),1.525,-.116-row*.02),Vector3(.096,.795,.098),mat(Color("170d14")))
+				lock.rotation.z=side*.11
+		for row in 4:
+			var hem=torus(body,Vector3(0,.465+row*.039,0),.379-row*.013,.009,metal)
 		cylinder(body,Vector3(0,.75,0),.37,.18,.64,silk)
 		cylinder(body,Vector3(0,.45,0),.38,.37,.045,metal)
-		sphere(body,Vector3(0,1.36,0),Vector3(.53,.53,.36),silk)
+
 		sphere(body,Vector3(0,1.49,-.15),Vector3(.43,.92,.23),dark)
 	if id==2:
+		for side in [-1,1]:
+			sphere(body,head+Vector3(.107*side,-.024,.042),Vector3(.108,.135,.065),mat(Color("a8502b")))
+		sphere(body,head+Vector3(0,-.078,.19),Vector3(.061,.037,.039),dark)
 		sphere(body,head+Vector3(0,-.08,.115),Vector3(.18,.12,.12),mat(Color("e6986a")))
 		var tail=torus(body,Vector3(0,.94,-.36),.31,.034,mat(Color("a6522e")))
 		tail.rotation.z=PI/2
+	if id==1:
+		for row in 3:
+			torus(body,Vector3(0,1.27+row*.09,0),.241,.013,metal).scale.z=.82
+		torus(body,head+Vector3(0,0,-.152),.243,.008,fire).rotation.x=PI/2
 	if id>=4 or id==1:
-		sphere(body,Vector3(0,1.36,0),Vector3(.56,.56,.37),silk)
+
 		for s in [-1,1]:
 			sphere(body,Vector3(s*.24,1.51,0),Vector3(.24,.18,.32),metal)
 			if id>=4:cylinder(body,head+Vector3(s*.125,.13,0),.052,0,.22,metal,8).rotation.z=-s*.45
-	cylinder(body,head+Vector3.UP*.11,.15,.1,.17,metal,10)
+	cylinder(body,head+Vector3.UP*.11,.155,.128,.17,metal,10)
+	for row in 3:
+		torus(body,head+Vector3.UP*(.081+.048*row),.155-row*.009,.009,metal)
+	for n in range(-2,3):
+		var a=n*.53
+		var mount=head+Vector3(sin(a)*.144,.14,cos(a)*.144)
+		cylinder(body,mount,.047,.005,.14,metal,6)
+		sphere(body,mount+Vector3(0,-.027,.02),Vector3.ONE*.036,silk)
 	cylinder(body,head+Vector3.UP*.265,.105,0,.2,metal,10)
 	sphere(body,head+Vector3(0,.1,.14),Vector3.ONE*.063,fire)
 	if id==6:
+		for sign_x in [-1,1]:
+			var pauldron=sphere(body,Vector3(.4*sign_x,1.51,0),Vector3(.73,.24,.42),metal)
+			pauldron.rotation.z=sign_x*.08
+			for k in 5:
+				var x=(k+1)*.222*sign_x
+				var h=1.555-.035*k
+				cylinder(body,Vector3(x,h,-.029),.113,.083,.19,metal,10)
+				sphere(body,Vector3(x,h-.045,.148),Vector3(.055,.052,.04),fire)
+				if k>=2:
+					var extension=sphere(body,Vector3(x,h-.045,.0),Vector3(.36,.145,.27),dark)
+					extension.rotation.z=.1*sign_x
+		for row in 3:
+			var band=torus(body,Vector3(0,1.36+row*.078,0),.253,.014,metal)
+			band.scale.z=.85
+			band.rotation.x=.23
 		var face=ArrayMesh.new()
 		var src=body.find_children("*","MeshInstance3D",true,false)[0].mesh
 		for i in src.get_surface_count():
@@ -445,7 +469,7 @@ func dress(body,id):
 			var count=0
 			for f in range(0,indices.size(),3):
 				var height=points[indices[f]].y
-				if height<1.636 or height>1.94:continue
+				if height<1.654 or height>1.94:continue
 				for k in 3:
 					var v=indices[f+k]
 					surface.set_normal(data[Mesh.ARRAY_NORMAL][v])
@@ -456,7 +480,7 @@ func dress(body,id):
 				surface.commit(face)
 		for offset in range(-5,5):
 			if offset==0:continue
-			var p=head+Vector3(offset*.235,-.03*abs(offset),-.066*abs(offset))
+			var p=head+Vector3(offset*.225,-.034*abs(offset),-.015*abs(offset))
 			var copy=mesh(body,face,p,null)
 			copy.rotation.y=offset*.095
 			cylinder(copy,Vector3.UP*.15,.139,.085,.14,metal,10)
@@ -465,6 +489,21 @@ func dress(body,id):
 			for side in [-1,1]:
 				sphere(copy,Vector3(side*.039,-.085,.165),Vector3(.103,.022,.025),dark).rotation.z=-side*.34
 
+
+	# Bind crowns, fitted armour and the additional faces to moving joints.
+	var sk=find_skeleton(body)
+	var mounts={}
+	for obj in body.get_children():
+		if not obj is MeshInstance3D:continue
+		var joint="head" if obj.position.y>1.62 or (id==6 and abs(obj.position.x)>.44) else ("chest" if obj.position.y>1.13 else "hips")
+		if not mounts.has(joint):
+			var anchor=BoneAttachment3D.new()
+			sk.add_child(anchor)
+			anchor.bone_name=joint
+			mounts[joint]=anchor
+		var local=sk.get_bone_global_rest(sk.find_bone(joint)).affine_inverse()*obj.transform
+		obj.reparent(mounts[joint],false)
+		obj.transform=local
 
 func arm(parent,id):
 	var w=Node3D.new()
@@ -492,6 +531,7 @@ func select(id):
 	skeleton=find_skeleton(model)
 	dress(model,id)
 	weapon=arm(player,id)
+	animator=Motion.new(player,model,weapon,id)
 	player.scale=Vector3(.84,1,.9) if id==3 else Vector3.ONE
 	lobby()
 
@@ -514,7 +554,7 @@ func unit(id,p,life,scale_factor):
 	tag.billboard=BaseMaterial3D.BILLBOARD_ENABLED
 	tag.modulate=Color("80e9ff") if id<4 else Color("ffbd88")
 	n.add_child(tag)
-	var u={"node":n,"id":id,"hp":life,"max":life,"cd":.7+randf(),"wind":0.0,"ring":null,"radius":0.0,"tag":tag,"w":w,"rig":find_skeleton(body),"swing":0.0,"count":0,"archer":false}
+	var u={"motion":Motion.new(n,body,w,id),"node":n,"id":id,"hp":life,"max":life,"cd":.7+randf(),"wind":0.0,"ring":null,"radius":0.0,"tag":tag,"w":w,"rig":find_skeleton(body),"swing":0.0,"count":0,"archer":false}
 	(friends if id<4 else foes).append(u)
 	return u
 
@@ -543,7 +583,7 @@ func spawn_wave():
 	player.position=Vector3(0,0,4)
 	for i in friends.size():
 		friends[i].node.position=Vector3((i-1)*2.5,0,5.6)
-		friends[i].hp=min(110,friends[i].hp+35)
+		if friends[i].hp>0:friends[i].hp=min(110,friends[i].hp+35)
 	hp=min(maximum,hp+35)
 
 func closest(p,units):
@@ -559,6 +599,7 @@ func closest(p,units):
 
 func hurt(u,amount):
 	if u.hp<=0 or amount<=0:return
+	u.motion.recoil=1
 	u.hp=max(0,u.hp-amount)
 	var p=u.node.position+Vector3.UP*1.55
 	var t=Label3D.new()
@@ -609,7 +650,8 @@ func cast(kind):
 			0:shield=3
 			1:
 				hp=min(maximum,hp+50)
-				for ally in friends:ally.hp=min(110,ally.hp+38)
+				for ally in friends:
+					if ally.hp>0:ally.hp=min(110,ally.hp+38)
 			2:
 				for enemy in foes:enemy.cd+=1.4
 			3:power*=2
@@ -621,6 +663,7 @@ func cast(kind):
 		announce(SUPER[hero])
 	attack=.44 if hero!=2 else .56
 	tone_left=.16+kind*.18
+	slash(kind)
 	for u in foes:
 		if u.hp>0 and player.position.distance_to(u.node.position)<=radius:
 			if kind==0 and hero==1 and u!=victim:continue
@@ -641,14 +684,7 @@ func update_unit(u,dt):
 	n.rotation.y=lerp_angle(n.rotation.y,atan2(dir.x,dir.z),dt*8)
 	u.cd-=dt
 	u.swing=max(0,u.swing-dt)
-	var cycle=sin(clock*9+n.position.x)*.48 if moving else 0
-	for bone in ["thigh-1","thigh1","chest"]:
-		var index=u.rig.find_bone(bone)
-		var angle=Vector3(0,sin(u.swing*8)*.65,0) if bone=="chest" else Vector3(cycle if bone=="thigh1" else -cycle,0,0)
-		u.rig.set_bone_pose_rotation(index,rest_rotations[index]*Quaternion.from_euler(angle))
-	u.w.rotation.x=sin(u.swing*8)*1.45-u.wind*.58
-	u.w.position=Vector3(-.55,1.145,.235)-u.w.basis*Vector3.UP*1.065
-
+	u.motion.tick(dt,u.swing,.39,u.count,0,0,u.wind)
 	u.tag.text=str(u.hp)
 	if moving:n.position+=dir.normalized()*dt*(2.65 if ally else 1.65+phase*.28)
 	if u.wind>0:
@@ -660,8 +696,16 @@ func update_unit(u,dt):
 			u.swing=.39
 			effect(p,u.radius)
 			var damage=[13,25,28+phase*6][u.id-4]
-			if player.position.distance_to(p)<u.radius and dodge<=0 and shield<=0 and jump<.25:
+			if player.position.distance_to(p)<u.radius and guard>0:
+				energy=min(100,energy+25)
+				hurt(u,POWER[hero]*3)
+				shield=.85
+				guard=0
+				announce("Counter   •   +25 charge")
+				slash(1)
+			elif player.position.distance_to(p)<u.radius and dodge<=0 and shield<=0 and jump<.25:
 				hp=max(0,hp-damage)
+				animator.recoil=1
 				flash.color.a=.35
 				tone_left=.32
 			for a in friends:
@@ -701,6 +745,11 @@ func art(parent,region,rect):
 	atlas.atlas=portrait
 	atlas.region=region
 	var pic=TextureRect.new()
+	if region.size.x>500 or region.size.y==55:
+		var fade=ShaderMaterial.new()
+		fade.shader=preload("res://crest.gdshader")
+		fade.set_shader_parameter("bounds",Vector4(region.position.x/1600.0,region.position.y/900.0,region.size.x/1600.0,region.size.y/900.0))
+		pic.material=fade
 	pic.texture=atlas
 	pic.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
 	pic.position=rect.position
@@ -714,6 +763,8 @@ func clear(parent):
 		child.queue_free()
 
 func lobby():
+	dais.show()
+	field.hide()
 	sunlight.light_color=Color("ffe0b2")
 	impact=null
 	seal=null
@@ -728,7 +779,7 @@ func lobby():
 	clear(menu)
 	player.position=Vector3.ZERO
 	jump=0
-	player.rotation=Vector3.ZERO
+	player.rotation=Vector3(0,.21,0)
 	model.position.y=0
 	running=false
 	attack=0
@@ -745,6 +796,11 @@ func lobby():
 		if i==0:
 			btn.add_theme_stylebox_override("normal",style(Color("9e450a"),Color("ffdf79")))
 			btn.add_theme_font_size_override("font_size",26)
+		frame(btn,i==0)
+		if i<4:
+			var y=[205,464,531,596][i]
+			var x=[40,51,50,52][i]
+			art(btn,Rect2(x,y,72,55),Rect2(12,6,50,48))
 	panel(menu,882,164,366,230)
 	label(menu,"CHOOSE YOUR HERO",Vector2(946,178),21,gold)
 	for i in 4:
@@ -754,7 +810,7 @@ func lobby():
 	label(menu,"%s   •   %s   •   Rank %d\n%d HP     %d ATK     %s" % [NAMES[hero],ROLES[hero],profile.rank[hero]+1,LIFE[hero]+profile.rank[hero]*12,POWER[hero]+profile.rank[hero]*4,SKILLS[hero]],Vector2(906,327),17)
 	panel(menu,914,420,334,211)
 	art(menu,Rect2(1213,515,344,137),Rect2(922,429,318,119))
-	button(menu,"MISSIONS   /   %02d" % (mission+1),Rect2(940,556,284,58),campaign)
+	frame(button(menu,"MISSIONS   /   %02d" % (mission+1),Rect2(940,556,284,58),campaign),true)
 	if mission>0:
 		panel(menu,922,429,318,72)
 		label(menu,MISSIONS[mission],Vector2(942,447),23,gold)
@@ -792,7 +848,7 @@ func page(title):
 			available=true
 			button(p,"Light" if profile.lite else "Full resolution",Rect2(365,278,232,60),purchase.bind("lite"))
 		"CONTROLS":
-			info="WASD or left stick    •    Drag to look    •    L lock\nJ or click to strike    •    Chain 3 for double damage\nQ skill    •    R ultimate at 100 charge    •    H potion\nSpace dodge    •    F jump    •    Shift sprint\nEsc pause    •    Evade the red rings before impact.\n\n%s     /     %s" % [SKILLS[hero],SUPER[hero]]
+			info="WASD or left stick    •    Drag to look    •    L lock\nJ or click to strike    •    Chain 3 for double damage\nQ skill    •    R ultimate at 100 charge    •    H potion\nSpace dodge    •    F jump    •    Shift sprint\nE counter just before impact   •   T revive for 1 potion\nEsc pause    •    Evade the red rings before impact.\n\n%s     /     %s" % [SKILLS[hero],SUPER[hero]]
 	label(p,info,Vector2(40,104),19)
 	if action:button(p,action,Rect2(40,278,300,60),purchase.bind(title)).disabled=not available
 
@@ -877,12 +933,14 @@ func build_ui():
 	stick.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	hud.add_child(stick)
 	stick.draw.connect(draw_stick)
-	var cmds=[["Strike",1100,562,150,111,cast.bind(0)],["Skill",928,564,152,66,cast.bind(1)],["Ultimate",1036,469,205,72,cast.bind(2)],["Dodge",885,639,180,61,evade],["Jump",762,639,111,61,leap],["Potion",1094,392,150,58,heal],["Lock",1104,182,150,56,toggle_lock],["Pause",949,29,134,57,pause_game]]
+	var cmds=[["Strike",1095,522,162,162,cast.bind(0)],["Skill",983,552,100,100,cast.bind(1)],["Ultimate",1055,388,131,131,cast.bind(2)],["Dodge",856,596,108,108,evade],["Jump",746,596,101,101,leap],["Potion",1172,302,91,91,heal],["Lock",1104,182,150,56,toggle_lock],["Pause",949,29,134,57,pause_game],["Counter",902,457,140,60,parry],["Revive",1010,300,150,58,revive]]
 	for c in cmds:
 		var b=button(hud,c[0],Rect2(c[1],c[2],c[3],c[4]),c[5])
 		b.focus_mode=Control.FOCUS_NONE
 		actions.append(b)
-	actions[0].add_theme_stylebox_override("normal",style(Color("9b4209"),gold))
+	for i in actions.size():
+		if i>=6:frame(actions[i],false)
+		else:medallion(actions[i],i)
 	hazard=mat(Color("ff1515"))
 	hazard.emission_enabled=true
 	hazard.emission=Color("ff1200")
@@ -904,6 +962,8 @@ func draw_stick():
 	stick.draw_circle(move_input*63,34,Color("e8c78daf"))
 
 func start():
+	dais.hide()
+	field.show()
 	if arena:arena.queue_free()
 	impact=null
 	storm=3
@@ -915,6 +975,8 @@ func start():
 	menu.hide()
 	hud.show()
 	mode="game"
+	guard=0
+	counter_cd=0
 	paused=false
 	stage=0
 	maximum=LIFE[hero]+int(profile.rank[hero])*12
@@ -976,6 +1038,29 @@ func evade():
 func leap():
 	if jump<=0:jump=.72
 
+func parry():
+	if mode!="game" or paused or counter_cd>0 or stamina<20:return
+	stamina-=20
+	guard=.36
+	counter_cd=1.6
+	effect(player.position+Vector3.UP*.9,1.15)
+
+func fallen():
+	for a in friends:
+		if a.hp==0:return a
+	return null
+
+func revive():
+	var a=fallen()
+	if mode!="game" or paused or not a or profile.potions<=0:return
+	profile.potions-=1
+	a.node.position=(player.position+Vector3.RIGHT).limit_length(11.5)
+	a.node.show()
+	a.hp=75
+	a.cd=.3
+	announce(NAMES[a.id]+" returns")
+	save()
+
 func heal():
 	if profile.potions>0 and hp<maximum:
 		hp=min(maximum,hp+75)
@@ -1014,6 +1099,8 @@ func _input(e):
 			KEY_Q:cast(1)
 			KEY_R:cast(2)
 			KEY_H:heal()
+			KEY_E:parry()
+			KEY_T:revive()
 			KEY_L:toggle_lock()
 
 func _unhandled_input(e):
@@ -1028,6 +1115,8 @@ func _unhandled_input(e):
 
 func battle(dt):
 	elapsed+=dt
+	guard=max(0,guard-dt)
+	counter_cd=max(0,counter_cd-dt)
 	mission_tick(dt)
 	attack=max(0,attack-dt)
 	dodge=max(0,dodge-dt)
@@ -1072,7 +1161,7 @@ func battle(dt):
 		save()
 	var anchor=player.position
 	var dist=7.5 if stage==3 else 5.8
-	camera.position=anchor+Vector3(sin(yaw)*dist,3.35+pitch,cos(yaw)*dist)
+	camera.position=anchor+Vector3(sin(yaw)*dist,2.85+pitch,cos(yaw)*dist)
 	camera.look_at(anchor+Vector3.UP*(1.64 if stage==3 else 1.06))
 	status.text="%s    %d / %d    %s" % [NAMES[hero],hp,maximum,"Ward" if shield>0 else ""]
 	notice.visible=message_time>0
@@ -1090,8 +1179,10 @@ func battle(dt):
 	for a in friends:combo_text.text+="%s   %d HP\n" % [NAMES[a.id],a.hp]
 	if chain>0:combo_text.text+="Combo   ×%d" % combo
 	actions[1].text="%ds" % ceil(special) if special>0 else "Skill  Q"
-	actions[2].text=SUPER[hero] if energy>=100 else "Ultimate   %d%%" % energy
+	actions[2].text=SUPER[hero] if energy>=100 else "Ult  %d%%" % energy
 	actions[5].text="Heal   ×%d" % profile.potions
+	actions[8].text="%.1f" % counter_cd if counter_cd>0 else "Counter"
+	actions[9].visible=fallen()!=null and profile.potions>0
 	actions[6].text="Unlock" if locked else "Lock"
 	stick.queue_redraw()
 	radar.queue_redraw()
@@ -1138,6 +1229,24 @@ func verify():
 		await get_tree().process_frame
 	assert(int(JSON.parse_string(FileAccess.get_file_as_string("user://trial-test.json")).wins)==4)
 	assert(profile.open==3)
+	mission=0
+	start()
+	var opponent=foes[0]
+	opponent.wind=.02
+	opponent.radius=2
+	opponent.ring=torus(arena,player.position,2,.01,hazard)
+	parry()
+	update_unit(opponent,.04)
+	assert(hp==maximum and energy==25 and opponent.hp<opponent.max)
+	hurt(friends[0],500)
+	profile.potions=0
+	revive()
+	assert(friends[0].hp==0)
+	profile.potions=1
+	var stock=profile.potions
+	revive()
+	assert(friends[0].hp==75 and friends[0].node.visible and profile.potions==stock-1)
+	lobby()
 	purchase("UPGRADES")
 	assert(profile.rank[hero]==1)
 	start()
@@ -1203,3 +1312,166 @@ func mission_tick(dt):
 			meteor.create_tween().tween_property(meteor,"position:y",0.0,.95)
 			storm=.95
 
+
+
+func frame(btn,bright=false):
+	for theme in ["normal","hover","pressed","disabled","focus"]:
+		btn.add_theme_stylebox_override(theme,StyleBoxEmpty.new())
+	var surface=ColorRect.new()
+	surface.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	surface.show_behind_parent=true
+	btn.add_child(surface)
+	surface.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var paint=ShaderMaterial.new()
+	paint.shader=preload("res://gilded.gdshader")
+	surface.material=paint
+	paint.set_shader_parameter("ratio",btn.size.x/btn.size.y)
+	paint.set_shader_parameter("tint",Color("902600") if bright else Color("0b0b1bf6"))
+	paint.set_shader_parameter("hot",1.0 if bright else .0)
+	btn.add_theme_color_override("font_color",Color("ffebad") if bright else Color("fff5da"))
+	btn.add_theme_color_override("font_outline_color",Color("190c07"))
+	btn.add_theme_constant_override("outline_size",5)
+	btn.button_down.connect(func():surface.modulate=Color(1.6,1.45,1.1))
+	btn.button_up.connect(func():surface.modulate=Color.WHITE)
+
+func sparks(parent,pos,tint,count,spread,height):
+	var particles=CPUParticles3D.new()
+	particles.position=pos
+	particles.amount=count
+	particles.lifetime=1.45
+	particles.preprocess=1.4
+	particles.emission_shape=CPUParticles3D.EMISSION_SHAPE_BOX
+	particles.emission_box_extents=spread
+	particles.direction=Vector3(.22,1,0)
+	particles.spread=23
+	particles.initial_velocity_min=height*.55
+	particles.initial_velocity_max=height
+	particles.gravity=Vector3(0,.24,0)
+	particles.scale_amount_min=.25
+	particles.scale_amount_max=1.0
+	var ramp=Gradient.new()
+	ramp.colors=PackedColorArray([Color.WHITE,tint,Color(tint,0)])
+	ramp.offsets=PackedFloat32Array([0,.37,1])
+	particles.color_ramp=ramp
+	var quad=QuadMesh.new()
+	quad.size=Vector2(.025,.044) if count>200 else Vector2(.115,.28)
+	var m=mat(Color.WHITE)
+	m.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.billboard_mode=BaseMaterial3D.BILLBOARD_ENABLED
+	m.vertex_color_use_as_albedo=true
+	m.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.blend_mode=BaseMaterial3D.BLEND_MODE_ADD
+	var glow=GradientTexture2D.new()
+	glow.width=32
+	glow.height=48
+	glow.fill=GradientTexture2D.FILL_RADIAL
+	glow.fill_from=Vector2(.5,.5)
+	glow.fill_to=Vector2(1,.5)
+	var gradient=Gradient.new()
+	gradient.colors=PackedColorArray([Color.WHITE,Color("ffc13a99"),Color("ff451700")])
+	gradient.offsets=PackedFloat32Array([0,.29,1])
+	glow.gradient=gradient
+	m.albedo_texture=glow
+	quad.material=m
+	particles.mesh=quad
+	parent.add_child(particles)
+	return particles
+
+func shrine():
+	dais=Node3D.new()
+	add_child(dais)
+	for i in 4:
+		var r=1.84-i*.145
+		cylinder(dais,Vector3(0,-.5+.14*i,0),r,r,.14,stone,72)
+		torus(dais,Vector3(0,-.438+.14*i,0),r,.023,metal)
+	for r in [.68,.77,1.12,1.29]:
+		torus(dais,Vector3.ZERO,r,.012,fire if r==.77 else metal)
+	for i in 32:
+		var a=i*TAU/32
+		var petal=torus(dais,Vector3(sin(a),0,cos(a))*.94,.106,.011,metal)
+		petal.scale=Vector3(.52,1,1.46)
+		petal.rotation.y=a
+	for side in [-1,1]:
+		var p=Vector3(side*1.33,-.26,-.87)
+		cylinder(dais,p,.26,.13,1.05,stone,10)
+		for y in [.04,.19,.28]:cylinder(dais,p+Vector3.UP*y,.2,.18,.056,metal,12)
+		cylinder(dais,p+Vector3.UP*.35,.12,.295,.15,metal,16)
+		torus(dais,p+Vector3.UP*.435,.286,.025,metal)
+		cylinder(dais,p+Vector3.UP*.435,.253,.253,.025,fire)
+		sparks(dais,p+Vector3.UP*.45,Color("ff6400"),130,Vector3(.135,.01,.09),.5)
+		var l=OmniLight3D.new()
+		l.position=p+Vector3.UP*.7
+		l.light_color=Color("ff741a")
+		l.light_energy=4
+		l.omni_range=2.75
+		dais.add_child(l)
+	sparks(self,Vector3(0,-.2,0),Color("ffac40"),540,Vector3(10,.1,10),2.5)
+
+func slash(kind):
+	if testing and "--verify" in OS.get_cmdline_user_args():return
+	var color=Color(["36adff","ffc231","ff6b13","ff3363"][hero])
+	var axis=Node3D.new()
+	arena.add_child(axis)
+	axis.position=player.position+Vector3.UP*(.83+model.position.y)
+	axis.rotation.y=player.rotation.y
+	axis.rotation.z=.38 if combo%2 else -.38
+	var radius=1.86+.63*kind
+	for layer in 3:
+		var surface=SurfaceTool.new()
+		surface.begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+		for i in 49:
+			var t=i/48.0
+			var a=lerpf(-1.94,1.94,t)
+			var dir=Vector3(sin(a),.05*sin(a*7+layer),cos(a))
+			var r=radius+layer*.102
+			var width=[.43,.072,.023][layer]*sin(PI*t)
+			surface.set_color(Color(color,0 if layer==0 else .69))
+			surface.add_vertex(dir*(r-width))
+			surface.set_color(Color(Color.WHITE if layer else color,.86))
+			surface.add_vertex(dir*r)
+		var m=mat(Color.WHITE)
+		m.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.vertex_color_use_as_albedo=true
+		m.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.blend_mode=BaseMaterial3D.BLEND_MODE_ADD
+		m.cull_mode=BaseMaterial3D.CULL_DISABLED
+		mesh(axis,surface.commit(),Vector3.ZERO,m)
+	var light=OmniLight3D.new()
+	light.light_color=color
+	light.light_energy=4.8
+	light.omni_range=4.2
+	axis.add_child(light)
+	axis.scale=Vector3.ONE*.36
+	var tw=axis.create_tween().set_parallel()
+	tw.tween_property(axis,"scale",Vector3.ONE,.23)
+	tw.tween_property(axis,"rotation:y",axis.rotation.y+.94,.34)
+	tw.tween_property(light,"light_energy",0.0,.39)
+	tw.chain().tween_callback(axis.queue_free)
+
+
+func medallion(b,i):
+	var regions=[Rect2(1401,671,165,165),Rect2(1298,767,101,101),Rect2(1298,767,101,101),Rect2(1248,660,100,100),Rect2(1334,580,100,100),Rect2(1470,533,94,94)]
+	var atlas=AtlasTexture.new()
+	atlas.atlas=preload("res://assets/combat.jpg")
+	atlas.region=regions[i]
+	var image=TextureRect.new()
+	image.texture=atlas
+	image.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+	image.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	image.show_behind_parent=true
+	b.add_child(image)
+	image.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var mask=ShaderMaterial.new()
+	mask.shader=preload("res://disc.gdshader")
+	var rect=regions[i]
+	mask.set_shader_parameter("bounds",Vector4(rect.position.x/1600.0,rect.position.y/900.0,rect.size.x/1600.0,rect.size.y/900.0))
+	image.material=mask
+	for state in ["normal","hover","pressed","disabled","focus"]:
+		var padding=StyleBoxEmpty.new()
+		padding.content_margin_top=b.size.y*.61
+		b.add_theme_stylebox_override(state,padding)
+	b.add_theme_color_override("font_outline_color",Color.BLACK)
+	b.add_theme_constant_override("outline_size",6)
+	b.add_theme_font_size_override("font_size",17)
+	b.button_down.connect(func():image.modulate=Color(1.65,1.5,1.35))
+	b.button_up.connect(func():image.modulate=Color.WHITE)

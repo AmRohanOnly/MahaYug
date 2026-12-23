@@ -1,6 +1,7 @@
 import bpy, math, random, os, sys
 from mathutils import Vector
 random.seed(24)
+bpy.context.preferences.filepaths.save_version=0
 ROOT=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASE=os.path.join(ROOT,'source/base')
 bpy.ops.object.select_all(action='SELECT'); bpy.ops.object.delete(use_global=False)
@@ -8,8 +9,8 @@ def material(name,color,metal=0,rough=.5):
  m=bpy.data.materials.new(name);m.diffuse_color=(*color,1);m.use_nodes=True
  n=m.node_tree.nodes.get('Principled BSDF');n.inputs['Base Color'].default_value=(*color,1);n.inputs['Metallic'].default_value=metal;n.inputs['Roughness'].default_value=rough
  return m
-skin=material('Indigo skin',(.19,.34,.62),.1,.46)
-gold=material('Antique gold',(.83,.43,.085),.82,.26)
+skin=material('Indigo skin',(.086,.158,.39),.1,.46)
+gold=material('Antique gold',(.98,.49,.078),.58,.24)
 dark=material('Matted black hair',(.018,.013,.025),.05,.72)
 red=material('Crimson silk',(.38,.014,.025),.12,.5)
 bead=material('Rudraksha',(.105,.035,.015),0,.9)
@@ -20,8 +21,8 @@ cloth=material('Tiger hide',(.69,.32,.07),0,.91)
 N=512; pixels=[]
 for y in range(N):
  for x in range(N):
-  u=x/N;v=y/N; stripe=abs(math.sin(u*43+math.sin(v*21)*2.6+math.sin(v*47)*.4))
-  c=(.035,.022,.017) if stripe<.15+.1*math.sin(v*13+u*5)**2 else (.72+.15*math.sin(u*9),.35+.12*math.sin(u*9),.095)
+  u=x/N;v=y/N; stripe=abs(math.sin(u*89+math.sin(v*13+u*6)*2.4+math.sin(v*35+u*19)*.38+random.uniform(-.18,.18)))
+  c=(.035,.022,.017) if stripe<.09+.55*math.sin(v*11+u*45)**4 else (.94,.38+.46*(1-v)**3,.08+.6*(1-v)**5)
   pixels.extend((*c,1))
 im=bpy.data.images.new('Tiger hide pattern',width=N,height=N);im.pixels=pixels;im.filepath_raw=ROOT+'/assets/tiger.png';im.file_format='PNG';im.save()
 tex=cloth.node_tree.nodes.new('ShaderNodeTexImage');tex.image=im;cloth.node_tree.links.new(tex.outputs['Color'],cloth.node_tree.nodes.get('Principled BSDF').inputs['Base Color'])
@@ -56,7 +57,9 @@ coords=[]
 for v in verts:
  z=(v.y-bottom)*scale;x=v.x*scale;y=-v.z*scale
  bulk=math.exp(-((z-1.46)/.18)**2)*math.exp(-(x/.30)**4)
- x*=1+.17*bulk;y*=1+.095*bulk
+ x*=1+.32*bulk;y*=1+.22*bulk
+ if 1.055<z<1.65 and abs(x)>.29:
+  x+=math.copysign(.018*math.sin((z-1.055)*5.28),x)
  coords.append((x,y,z))
 mesh=bpy.data.meshes.new('Human anatomy');mesh.from_pydata(coords,[],faces);mesh.update();body=bpy.data.objects.new('Shiva body',mesh);bpy.context.collection.objects.link(body);finish(body,'Shiva body',skin)
 uv=mesh.uv_layers.new()
@@ -74,12 +77,13 @@ for side in [-1,1]:
   if ids:print('MARKER',groupname,sum((Vector(coords[i]) for i in ids),Vector())/len(ids))
 ball('Crown hair',(0,-.073,1.868),(.112,.126,.083),dark,'head')
 for side in (-1,1):
- ball('Eye',(side*.0373,-.161,1.7895),(.016,.016,.0155),ivory,'head')
- ball('Iris',(side*.0373,-.176,1.79),(.006,.003,.006),black,'head')
+ ball('Eye',(side*.0373,-.161,1.7895),(.0145,.014,.0075),ivory,'head')
+ ball('Iris',(side*.0373,-.176,1.79),(.0068,.003,.0068),black,'head')
  tube('Brow',[(side*.014,-.187,1.804),(side*.04,-.183,1.814),(side*.066,-.167,1.811)],.004,dark,'head')
- for i in range(12):
-  t=i/11
-  tube('Flowing hair',[(side*.066,-.13+t*.075,1.908),(side*.112,-.096+t*.098,1.83),(side*(.127+.023*t),-.056+t*.13,1.68),(side*(.21+.018*math.sin(i)),.02+t*.1,1.54),(side*.175,.08+t*.075,1.35+.1*math.sin(i))],.011,dark,'head')
+ tube('Upper lid',[(side*.018,-.173,1.789),(side*.038,-.177,1.795),(side*.055,-.17,1.795)],.0026,dark,'head')
+ for i in range(16):
+  t=i/15
+  tube('Flowing hair',[(side*.066,-.13+t*.075,1.908),(side*.112,-.096+t*.098,1.83),(side*(.127+.023*t),-.056+t*.13,1.68),(side*(.21+.018*math.sin(i)),.02+t*.1,1.54),(side*(.195+.04*math.sin(i)),.17+t*.083,1.36+.082*math.sin(i)),(side*(.26+.07*math.sin(i)),.24+t*.095,1.25+.11*math.sin(i)),(side*(.23+.06*math.sin(i)),.32+t*.12,1.18+.1*math.sin(i))],.011,dark,'head')
 # Hair strands follow the scalp and shoulders, with a tied topknot.
 for i in range(62):
  a=2*math.pi*i/62; x=.107*math.cos(a);y=.075*math.sin(a)+.015
@@ -96,8 +100,8 @@ def garment(name,radius,z0,z1,mat):
  for row in range(9):
   t=row/8
   for j in range(count):
-   a=j/count*math.tau;r=radius+.045*t+.012*math.sin(a*16)*t
-   vs.append((r*math.cos(a),r*.72*math.sin(a),z0+(z1-z0)*t+(.025*math.sin(a*11) if row==8 else 0)))
+   a=j/count*math.tau;r=radius+.073*t+.023*math.sin(a*16)*t
+   vs.append((r*math.cos(a),r*.72*math.sin(a),z0+(z1-z0)*t+t*t*(.049*math.sin(a*11)+.029*math.sin(a*23)+.084*math.cos(a*2)+.041*math.sin(a*5))))
  for row in range(8):
   for j in range(count):a=row*count+j;b=row*count+(j+1)%count;fs.append((a,b,b+count,a+count))
  me=bpy.data.meshes.new(name);me.from_pydata(vs,[],fs);me.update();ob=bpy.data.objects.new(name,me);bpy.context.collection.objects.link(ob);finish(ob,name,mat,'hips');uv=me.uv_layers.new()
@@ -105,8 +109,8 @@ def garment(name,radius,z0,z1,mat):
   for li in face.loop_indices:
    idx=me.loops[li].vertex_index;uv.data[li].uv=(idx%count/count,idx//count/8)
  sol=ob.modifiers.new('Cloth thickness','SOLIDIFY');sol.thickness=.003
-garment('Tiger skin wrap',.245,1.02,.58,cloth)
-garment('Crimson waistband',.196,1.06,.96,red)
+garment('Tiger skin wrap',.209,1.02,.71,cloth)
+garment('Crimson waistband',.209,1.07,.95,red)
 for row in range(3):
  pts=[(.205*math.cos(i/64*math.tau),.151*math.sin(i/64*math.tau),1.03+row*.017) for i in range(65)];tube('Waist chain',pts,.006,gold,'hips')
 for row in range(3):
@@ -117,6 +121,35 @@ for s in [-1,1]:
  for z in [.14,.17]:tube('Ankle ornament',[(s*.201+.048*math.cos(i/24*math.tau),-.116+.048*math.sin(i/24*math.tau),z) for i in range(25)],.008,gold,'shin'+str(s))
 for z in [1.825,1.837,1.849]:tube('Forehead ash',[(-.033,-.184,z),(.033,-.184,z)],.004,ivory,'head')
 ball('Third eye',(0,-.188,1.84),(.004,.003,.011),red,'head')
+# Repousse belt, shoulder cuffs and trailing sash.
+for side in [-1,1]:
+ for z,r in [(1.42,.078),(1.39,.076),(1.205,.056),(1.18,.05),(1.16,.048)]:
+  x=.311+(1.42-z)*.82
+  y=-.11-(1.42-z)*.36
+  pts=[(side*(x+r*.73*math.cos(a)),y+r*math.sin(a),z+r*.7*math.cos(a)) for a in [i*math.tau/24 for i in range(25)]]
+  tube('Engraved cuff',pts,.011,gold,('arm' if z>1.3 else 'forearm')+str(side))
+ for i in range(15):
+  a=i*math.pi/14
+  ball('Girdle links',(side*.221*math.cos(a),.163*math.sin(a)*side,1.014+.015*math.sin(a*6)),(.021,.017,.024),gold,'hips')
+ for j in range(3):
+  pts=[(side*.045,-.205,1.017),(side*.122,-.192,.945-j*.02),(side*.198,-.157,.909-j*.02),(side*.237,-.087,.924-j*.02),(side*.243,.014,.972)]
+  tube('Hip filigree',pts,.006,gold,'hips')
+for j in range(3):
+ pts=[(.08*math.cos(i*math.tau/36),-.211-.008*j,1.017+.08*math.sin(i*math.tau/36)) for i in range(37)]
+ tube('Sun disc',[(x*(1-j*.28),y,1.017+(z-1.017)*(1-j*.28)) for x,y,z in pts],.011,gold,'hips')
+ball('Ruby',(0,-.24,1.018),(.03,.019,.034),red,'hips')
+for side in [-1,1]:
+ vs=[];fs=[]
+ for i in range(28):
+  t=i/27
+  for j in range(5):
+   u=j/4-.5
+   vs.append((side*(.18+.33*t+.045*math.sin(11*t)),.1+.42*t+.035*math.sin(14*t+u),1.04-.38*t+.094*math.sin(t*8)+u*.13*(1-t*.65)))
+  if i:
+   for j in range(4):
+    q=(i-1)*5+j;fs.append((q,q+5,q+6,q+1))
+ me=bpy.data.meshes.new('Wind silk');me.from_pydata(vs,[],fs);me.update();ob=bpy.data.objects.new('Silk train',me);bpy.context.collection.objects.link(ob);finish(ob,'Silk train',red,'hips')
+ for edge in [0,4]:tube('Silk piping',vs[edge::5],.004,gold,'hips')
 # A separate trident can be attached to the animated hand in the engine.
 before=len(parts)
 tube('Trident shaft',[(0,0,0),(0,0,1.83)],.012,gold)
@@ -124,6 +157,12 @@ for side in [-1,0,1]:
  pts=[(0,0,1.6),(side*.12,0,1.68),(side*.13,0,1.86),(side*.095,0,2.03 if side==0 else 1.96)]
  tube('Trident prong',pts,.018,gold)
 ball('Trident jewel',(0,-.012,1.68),(.034,.022,.04),red)
+for side in [-1,0,1]:
+ h=2.03 if not side else 1.96
+ for z,r1,r2 in [(h-.045,.012,.049),(h+.055,.049,.001)]:
+  bpy.ops.mesh.primitive_cone_add(vertices=8,radius1=r1,radius2=r2,depth=.1,location=(side*.095,0,z))
+  finish(bpy.context.object,'Spearhead',gold)
+for z in [.07,.12,.96,1.14,1.52,1.55,1.58,1.61]:ball('Trident bands',(0,0,z),(.026,.026,.015),gold)
 weaponparts=parts[before:];parts=parts[:before]
 for o,_ in weaponparts:o.select_set(True)
 bpy.context.view_layer.objects.active=weaponparts[0][0];bpy.ops.object.join();weapon=bpy.context.object;weapon.name='Trident'

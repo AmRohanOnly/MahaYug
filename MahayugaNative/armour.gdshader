@@ -1,6 +1,7 @@
 shader_type spatial;
 uniform vec4 skin_color : source_color;
 uniform vec4 fabric : source_color;
+uniform sampler2D detail : repeat_enable,filter_linear_mipmap;
 uniform bool demon=false;
 uniform bool sleeves=true;
 varying vec3 rest;
@@ -24,6 +25,10 @@ void fragment(){
  ALBEDO=mix(ALBEDO,vec3(.19,.026,.047),lips*.74);
  if(demon) ALBEDO*=vec3(.65,.49,.46);
  }
+ vec3 pat=texture(detail,rest.xy*1.42).rgb;
+ float grain=texture(detail,UV*5.).b-.54;
+ if(vest && !trim) ALBEDO=mix(ALBEDO,vec3(.73,.315,.026),smoothstep(.51,.93,pat.g)*.49);
+ ALBEDO*=1.+.16*grain;
  METALLIC=trim?.7:.06;
- ROUGHNESS=trim?.26:(vest?.42:.52);
+ ROUGHNESS=(trim?.26:(vest?.42:.52))+.14*grain;
 }

@@ -4,6 +4,7 @@ var guard=0.0
 var counter_cd=0.0
 var dais:Node3D
 var field:Node3D
+var director
 var player: Node3D
 var model: Node3D
 var skeleton: Skeleton3D
@@ -144,7 +145,7 @@ func _ready() -> void:
 	if baking:
 		set_process(false)
 		for id in 7:
-			var form=preload("res://assets/shiva.glb").instantiate()
+			var form=CAST[id].instantiate()
 			add_child(form)
 			dress(form,id)
 			form.queue_free()
@@ -153,6 +154,7 @@ func _ready() -> void:
 		get_tree().quit()
 		return
 	build_ui()
+	director=preload("res://director.gd").new(ui,self)
 	if "--verify" in OS.get_cmdline_user_args():
 		set_process(false)
 		await verify()
@@ -168,6 +170,9 @@ func _ready() -> void:
 		await get_tree().create_timer(3).timeout
 		get_viewport().get_texture().get_image().save_png("user://lobby.png")
 		start()
+		await get_tree().create_timer(1.52).timeout
+		get_viewport().get_texture().get_image().save_png("user://arrival.png")
+		while director.active:await get_tree().process_frame
 		await get_tree().create_timer(4).timeout
 		get_viewport().get_texture().get_image().save_png("user://gameplay.png")
 		print("FPS ",Engine.get_frames_per_second())
@@ -176,14 +181,22 @@ func _ready() -> void:
 		foes.clear()
 		stage=3
 		spawn_wave()
+		await get_tree().create_timer(1.84).timeout
+		get_viewport().get_texture().get_image().save_png("user://throne.png")
+		while director.active:await get_tree().process_frame
 		await get_tree().create_timer(2).timeout
 		get_viewport().get_texture().get_image().save_png("user://boss.png")
 		cast(1)
 		await get_tree().create_timer(.22).timeout
 		get_viewport().get_texture().get_image().save_png("user://strike.png")
-		for sample in 5:
+		for sample in 4:
 			await get_tree().create_timer(1.0).timeout
 			print("BOSS_FPS ",Engine.get_frames_per_second())
+		victory_scene()
+		await get_tree().create_timer(1.66).timeout
+		get_viewport().get_texture().get_image().save_png("user://fall.png")
+		while director.active:await get_tree().process_frame
+		print("FINALE ",mode," wins=",profile.wins)
 		for id in [1,2,3]:
 			select(id)
 			await get_tree().create_timer(.55).timeout
@@ -327,6 +340,9 @@ func _process(dt: float) -> void:
 			playback.push_frame(Vector2(v,v))
 			tone_phase+=TAU*(90+tone_left*500)/22050
 			tone_left-=1.0/22050
+	if director.active:
+		if director.play(camera,dt):end_sequence()
+		return
 	if mode=="lobby":
 		camera.position=Vector3(.12,1.16,4.52)
 		camera.look_at(Vector3(0,1.17,0))
@@ -348,7 +364,7 @@ const SKIN=["5777da","359adb","b76639","cc8964","603e61","863537","632747"]
 const CLOTH=["","1544ab","bc2417","c10d25","251933","362644","710f26"]
 const CHAPTER=["The outer gate","The archers of Lanka","The gatekeeper","Ravana"]
 const FILE="user://campaign.json"
-var profile={"hero":0,"gold":100,"gems":0,"xp":0,"open":0,"wins":0,"kills":0,"rank":[0,0,0,0],"potions":2,"quest":false,"day":"","sound":true,"lite":false,"best":0}
+var profile={"relics":[false,false,false,false],"equipped":-1,"hero":0,"gold":100,"gems":0,"xp":0,"open":0,"wins":0,"kills":0,"rank":[0,0,0,0],"potions":2,"quest":false,"day":"","sound":true,"lite":false,"best":0}
 var hero=0
 var hp=0
 var maximum=0
@@ -384,6 +400,7 @@ func load_profile():
 		var data=JSON.parse_string(FileAccess.get_file_as_string(FILE))
 		if data is Dictionary:
 			profile.merge(data,true)
+			for i in int(profile.open):profile.relics[i]=true
 	hero=int(profile.hero)
 	sound=profile.sound
 	get_viewport().scaling_3d_scale=.73 if profile.lite else 1.0
@@ -403,6 +420,14 @@ func sphere(parent,p,s,m):
 var sky_material:ShaderMaterial
 var columns=[]
 var baking="--bake" in OS.get_cmdline_user_args() and not OS.has_feature("template")
+const CAST=[
+	preload("res://assets/shiva_master.glb"),
+	preload("res://assets/vishnu_master.glb"),
+	preload("res://assets/hanuman_master.glb"),
+	preload("res://assets/durga_master.glb"),
+	preload("res://assets/shiva.glb"),
+	preload("res://assets/shiva.glb"),
+	preload("res://assets/ravana_master.glb")]
 var variants={}
 const Anatomy=preload("res://anatomy.gd")
 
@@ -417,7 +442,11 @@ func fitted_mesh(src,id):
 	for i in src.get_surface_count():
 		var arrays=src.surface_get_arrays(i)
 		var material=src.surface_get_material(i)
-		if material and material.resource_name=="Indigo skin":
+		if id in [0,1,2,3,6]:
+			var coords=PackedVector2Array()
+			for v in arrays[Mesh.ARRAY_VERTEX]:coords.append(Vector2(v.x,v.y))
+			arrays[Mesh.ARRAY_TEX_UV2]=coords
+		elif material and material.resource_name=="Indigo skin":
 			Anatomy.rebuild(arrays,id)
 		elif material and material.resource_name in ["Rudraksha","Antique gold"]:
 			var points=arrays[Mesh.ARRAY_VERTEX]
@@ -450,49 +479,40 @@ func dress(body,id):
 					fitted.set_shader_parameter("fabric",Color(CLOTH[id] if id else "a61a04"))
 					fitted.set_shader_parameter("sleeves",id not in [0,2,6])
 					fitted.set_shader_parameter("demon",id>=4)
+					fitted.set_shader_parameter("detail",preload("res://assets/brocade.png"))
 					part.set_surface_override_material(i,fitted)
-				"Tiger hide":
-					if id:part.set_surface_override_material(i,mat(Color(CLOTH[id]),.1))
+				"Tiger hide","Temple gold","Antique gold","Crimson silk","Garnet","Enamel":
+					if id in [4,5] or (id==0 and original.resource_name=="Tiger hide"):continue
+					var ornament=ShaderMaterial.new()
+					ornament.shader=preload("res://weave.gdshader")
+					ornament.set_shader_parameter("brocade",preload("res://assets/brocade.png"))
+					ornament.set_shader_parameter("gilt",original.resource_name in ["Temple gold","Antique gold"])
+					ornament.set_shader_parameter("cloth_color",Color("122778" if original.resource_name=="Enamel" else (CLOTH[id] if id else "ac1210")))
+					part.set_surface_override_material(i,ornament)
 	if id==0 or (baking and id!=6):return
 	var head=Vector3(0,1.82,0)
 	var silk=mat(Color(CLOTH[id] if id else "a61a04"))
 	if id==3:
-		for side in [-1,1]:
-			for row in 4:
-				var lock=sphere(body,Vector3(side*(.115+row*.017),1.525,-.116-row*.02),Vector3(.096,.795,.098),mat(Color("170d14")))
-				lock.rotation.z=side*.11
 		for row in 4:
-			var hem=torus(body,Vector3(0,.465+row*.039,0),.379-row*.013,.009,metal)
+			torus(body,Vector3(0,.465+row*.039,0),.379-row*.013,.009,metal)
 		cylinder(body,Vector3(0,.75,0),.37,.18,.64,silk)
 		cylinder(body,Vector3(0,.45,0),.38,.37,.045,metal)
-
-		sphere(body,Vector3(0,1.49,-.15),Vector3(.43,.92,.23),dark)
-	if id==2:
-		for side in [-1,1]:
-			sphere(body,head+Vector3(.107*side,-.024,.042),Vector3(.108,.135,.065),mat(Color("a8502b")))
-		sphere(body,head+Vector3(0,-.078,.19),Vector3(.061,.037,.039),dark)
-		sphere(body,head+Vector3(0,-.08,.115),Vector3(.18,.12,.12),mat(Color("e6986a")))
-		var tail=torus(body,Vector3(0,.94,-.36),.31,.034,mat(Color("a6522e")))
-		tail.rotation.z=PI/2
 	if id==1:
 		for row in 3:
 			torus(body,Vector3(0,1.27+row*.09,0),.241,.013,metal).scale.z=.82
 		torus(body,head+Vector3(0,0,-.152),.243,.008,fire).rotation.x=PI/2
-	if id>=4 or id==1:
+	if id in [4,5]:
 
 		for s in [-1,1]:
 			sphere(body,Vector3(s*.24,1.51,0),Vector3(.24,.18,.32),metal)
 			if id>=4:cylinder(body,head+Vector3(s*.125,.13,0),.052,0,.22,metal,8).rotation.z=-s*.45
-	cylinder(body,head+Vector3.UP*.11,.155,.128,.17,metal,10)
-	for row in 3:
-		torus(body,head+Vector3.UP*(.081+.048*row),.155-row*.009,.009,metal)
-	for n in range(-2,3):
-		var a=n*.53
-		var mount=head+Vector3(sin(a)*.144,.14,cos(a)*.144)
-		cylinder(body,mount,.047,.005,.14,metal,6)
-		sphere(body,mount+Vector3(0,-.027,.02),Vector3.ONE*.036,silk)
-	cylinder(body,head+Vector3.UP*.265,.105,0,.2,metal,10)
-	sphere(body,head+Vector3(0,.1,.14),Vector3.ONE*.063,fire)
+	if id in [4,5]:
+		cylinder(body,head+Vector3.UP*.11,.155,.128,.17,metal,10)
+		cylinder(body,head+Vector3.UP*.265,.105,0,.2,metal,10)
+	else:
+		for row in 3:
+			torus(body,head+Vector3(0,.077+row*.046,.066),.156-row*.012,.01,metal)
+		cylinder(body,head+Vector3(0,.137,.066),.15,.076,.172,silk,18)
 	if id==6:
 		var obsidian=mat(Color("22131b"),.51,.36)
 		var ruby=mat(Color("ff1604"))
@@ -531,7 +551,7 @@ func dress(body,id):
 			var src=body.find_children("*","MeshInstance3D",true,false)[0].mesh
 			for i in src.get_surface_count():
 				var material=src.surface_get_material(i)
-				if not material or material.resource_name not in ["Indigo skin","Matted black hair","Ivory","Eyes"]:continue
+				if not material or material.resource_name not in ["Indigo skin","Matted black hair","Ivory","Eyes","Temple gold","Garnet","Shadow"]:continue
 				var data=src.surface_get_arrays(i)
 				var points=data[Mesh.ARRAY_VERTEX]
 				var indices=data[Mesh.ARRAY_INDEX]
@@ -540,8 +560,8 @@ func dress(body,id):
 				var count=0
 				for f in range(0,indices.size(),3):
 					var height=points[indices[f]].y
-					if height<1.66 or height>1.94:continue
-					if points[indices[f]].z<-.025:continue
+					if height<1.642 or height>2.26 or abs(points[indices[f]].x)>.173:continue
+					if points[indices[f]].z<-.045:continue
 					for k in 3:
 						var v=indices[f+k]
 						surface.set_normal(data[Mesh.ARRAY_NORMAL][v])
@@ -562,12 +582,7 @@ func dress(body,id):
 			copy.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			copy.rotation.y=offset*.12
 			copy.scale=Vector3.ONE*(.76-.028*abs(offset))
-			cylinder(copy,Vector3.UP*.15,.139,.085,.14,metal,10)
-			cylinder(copy,Vector3.UP*.29,.095,0,.19,metal,10)
-			sphere(copy,Vector3(0,.15,.125),Vector3.ONE*.052,ruby)
-			for side in [-1,1]:
-				sphere(copy,Vector3(side*.039,-.085,.165),Vector3(.103,.022,.025),dark).rotation.z=-side*.34
-
+			torus(copy,Vector3(0,.093,.055),.137,.011,metal)
 
 	# Bind crowns, fitted armour and the additional faces to moving joints.
 	var sk=find_skeleton(body)
@@ -612,7 +627,7 @@ func select(id):
 	profile.hero=id
 	model.queue_free()
 	weapon.queue_free()
-	model=preload("res://assets/shiva.glb").instantiate()
+	model=CAST[id].instantiate()
 	player.add_child(model)
 	skeleton=find_skeleton(model)
 	dress(model,id)
@@ -627,7 +642,7 @@ func unit(id,p,life,scale_factor):
 	arena.add_child(n)
 	n.position=p
 	n.scale=Vector3.ONE*scale_factor
-	var body=preload("res://assets/shiva.glb").instantiate()
+	var body=CAST[id].instantiate()
 	n.add_child(body)
 	dress(body,id)
 	var w=arm(n,id)
@@ -671,6 +686,47 @@ func spawn_wave():
 		friends[i].node.position=Vector3((i-1)*2.5,0,5.6)
 		if friends[i].hp>0:friends[i].hp=min(110,friends[i].hp+35)
 	hp=min(maximum,hp+35)
+
+	if stage in [0,3] and "--verify" not in OS.get_cmdline_user_args():
+		begin_sequence()
+
+func begin_sequence():
+	mode="cinematic"
+	hud.hide()
+	finger=-1
+	move_input=Vector2.ZERO
+	if stage==3:
+		director.begin(foes[0].node,foes[0].motion,true,"RAVANA   /   LORD OF LANKA","Ten crowns. One throne. Break his guard before the courtyard falls.")
+	else:
+		for a in friends:a.node.rotation.y=PI
+		director.begin(player,animator,false,NAMES[hero].to_upper()+"   /   "+MISSIONS[mission],RULES[mission])
+	director.play(camera,0.)
+
+func end_sequence():
+	var ending=director.ending
+	director.end(camera)
+	mode="game"
+	if ending:
+		player.show()
+		foes[0].node.hide()
+		camera.position=player.position+Vector3(1,1.52,4.8).rotated(Vector3.UP,player.rotation.y)
+		camera.look_at(player.position+Vector3.UP)
+		finish(true)
+		return
+	hud.show()
+	battle(0.)
+
+func victory_scene():
+	var boss=foes[0]
+	mode="cinematic"
+	hud.hide()
+	boss.node.show()
+	for ally in friends:ally.node.hide()
+	player.hide()
+	director.begin(boss.node,boss.motion,true,"THE FALL OF LANKA","The crowns fall silent. The siege is over.")
+	director.ending=true
+	director.length=2.65
+	director.play(camera,0.)
 
 func closest(p,units):
 	var best=null
@@ -716,7 +772,7 @@ func cast(kind):
 	if not victim:return
 	var dir=victim.node.position-player.position
 	player.rotation.y=atan2(dir.x,dir.z)
-	var power=POWER[hero]+int(profile.rank[hero])*4
+	var power=attack_power()
 	var radius=REACH[hero]
 	if kind==0:
 		combo=combo%3+1 if chain>0 else 1
@@ -728,7 +784,7 @@ func cast(kind):
 			tw.tween_property(disk,"position",disk.position+dir.limit_length(radius),.21)
 			tw.tween_callback(disk.queue_free)
 	elif kind==1:
-		special=7
+		special=5.5 if profile.equipped==2 else 7
 		radius=6
 		power*=2
 		announce(SKILLS[hero])
@@ -851,6 +907,7 @@ func clear(parent):
 		child.queue_free()
 
 func lobby():
+	player.show()
 	sky_material.set_shader_parameter("war",false)
 	dais.show()
 	field.hide()
@@ -879,9 +936,9 @@ func lobby():
 	label(menu,"Player001   •   Lv. %d\n%d / 100 XP" % [1+int(profile.xp/100),int(profile.xp)%100],Vector2(128,43),20,gold)
 	panel(menu,927,30,323,55)
 	label(menu,"%d  GOLD      %d  GEMS" % [profile.gold,profile.gems],Vector2(956,42),20,gold)
-	for i in 6:
-		var choice=["PLAY","UPGRADES","INVENTORY","QUESTS","SETTINGS","CONTROLS"][i]
-		var btn=button(menu,choice,Rect2(35,169+i*73,290 if i==0 else 246,60),start if i==0 else page.bind(choice))
+	for i in 7:
+		var choice=["PLAY","UPGRADES","INVENTORY","QUESTS","SETTINGS","CONTROLS","RELICS"][i]
+		var btn=button(menu,choice,Rect2(35,154+i*68,290 if i==0 else 246,60),start if i==0 else page.bind(choice))
 		if i==0:
 			btn.add_theme_stylebox_override("normal",style(Color("9e450a"),Color("ffdf79")))
 			btn.add_theme_font_size_override("font_size",26)
@@ -896,7 +953,7 @@ func lobby():
 		var btn=button(menu,"",Rect2(897+i*86,224,78,93),select.bind(i))
 		art(btn,Rect2(1156+i*79,388,76,86),Rect2(3,4,72,85))
 		if i==hero:btn.add_theme_stylebox_override("normal",style(gold,Color.WHITE))
-	label(menu,"%s   •   %s   •   Rank %d\n%d HP     %d ATK     %s" % [NAMES[hero],ROLES[hero],profile.rank[hero]+1,LIFE[hero]+profile.rank[hero]*12,POWER[hero]+profile.rank[hero]*4,SKILLS[hero]],Vector2(906,327),17)
+	label(menu,"%s   •   %s   •   Rank %d\n%d HP     %d ATK     %s" % [NAMES[hero],ROLES[hero],profile.rank[hero]+1,max_life(),attack_power(),SKILLS[hero]],Vector2(906,327),17)
 	panel(menu,914,420,334,211)
 	art(menu,Rect2(1213,515,344,137),Rect2(922,429,318,119))
 	frame(button(menu,"MISSIONS   /   %02d" % (mission+1),Rect2(940,556,284,58),campaign),true)
@@ -909,6 +966,9 @@ func lobby():
 
 func page(title):
 	lobby()
+	if title=="RELICS":
+		relic_screen()
+		return
 	var p=panel(menu,311,152,650,464)
 	label(p,title,Vector2(40,29),30,gold)
 	button(p,"BACK",Rect2(476,380,145,56),lobby)
@@ -1051,6 +1111,7 @@ func draw_stick():
 	stick.draw_circle(move_input*63,34,Color("e8c78daf"))
 
 func start():
+	player.show()
 	for pillar in columns:pillar.show()
 	sky_material.set_shader_parameter("war",true)
 	dais.hide()
@@ -1070,7 +1131,7 @@ func start():
 	counter_cd=0
 	paused=false
 	stage=0
-	maximum=LIFE[hero]+int(profile.rank[hero])*12
+	maximum=max_life()
 	hp=maximum
 	energy=0
 	stamina=100
@@ -1112,6 +1173,7 @@ func finish(won):
 	if mode!="game":return
 	mode="result"
 	if won:
+		profile.relics[mission]=true
 		profile.open=max(profile.open,min(3,mission+1))
 		profile.gold+=150+mission*75
 		profile.gems+=2
@@ -1119,7 +1181,7 @@ func finish(won):
 		profile.wins+=1
 		if not profile.best or elapsed<profile.best:profile.best=ceil(elapsed)
 	save()
-	overlay("LANKA LIBERATED" if won else "DEFEAT",("+%d gold     +2 gems     +100 XP     •     %d seconds" % [150+mission*75,elapsed]) if won else "Your earned gold and experience are safe.")
+	overlay("LANKA LIBERATED" if won else "DEFEAT",("+%d gold     +2 gems     +100 XP     •     %d seconds" % [150+mission*75,elapsed]+"\nRelic available    •    "+RELICS[mission]) if won else "Your earned gold and experience are safe.")
 
 func evade():
 	if stamina>=25 and dodge<=0:
@@ -1162,6 +1224,11 @@ func toggle_lock():
 	locked=not locked
 
 func _input(e):
+	if mode=="cinematic":
+		if (e is InputEventKey and e.pressed and not e.echo and e.keycode in [KEY_ESCAPE,KEY_SPACE,KEY_ENTER]) or (e is InputEventMouseButton and e.pressed) or (e is InputEventScreenTouch and e.pressed):
+			get_viewport().set_input_as_handled()
+			end_sequence()
+		return
 	if mode!="game":return
 	if e is InputEventKey and e.pressed and not e.echo and e.keycode==KEY_ESCAPE:
 		pause_game()
@@ -1170,7 +1237,7 @@ func _input(e):
 	if e is InputEventScreenTouch:
 		if e.pressed:
 			for b in actions:
-				if b.get_global_rect().has_point(e.position):
+				if b.visible and b.get_global_rect().has_point(e.position):
 					get_viewport().set_input_as_handled()
 					b.pressed.emit()
 					return
@@ -1220,7 +1287,7 @@ func battle(dt):
 	var input_vec=(Input.get_vector("ui_left","ui_right","ui_up","ui_down")+move_input+Vector2(held(KEY_D,"D")-held(KEY_A,"A"),held(KEY_S,"S")-held(KEY_W,"W"))).limit_length()
 	var movement=Vector3(input_vec.x,0,input_vec.y).rotated(Vector3.UP,yaw)
 	var sprint=(Input.is_key_pressed(KEY_SHIFT) or move_input.length()>.95) and stamina>5 and movement.length()>.1
-	stamina=clamp(stamina+dt*(-12 if sprint else 18),0,100)
+	stamina=clamp(stamina+dt*(-12 if sprint else (28 if profile.equipped==1 else 18)),0,100)
 	if dodge>0 and movement.length()<.1:movement=Vector3.RIGHT.rotated(Vector3.UP,yaw)
 	player.position=(player.position+movement*dt*(10 if dodge>0 else (5 if sprint else 3.45))).limit_length(11.6)
 	running=movement.length()>.1
@@ -1244,7 +1311,10 @@ func battle(dt):
 		return
 	if not closest(player.position,foes) and (mission!=2 or capture>=15):
 		if stage==3:
-			finish(true)
+			victory_scene()
+			if "--verify" in OS.get_cmdline_user_args():
+				director.play(camera,.04)
+				end_sequence()
 			return
 		for u in foes:u.node.queue_free()
 		foes.clear()
@@ -1259,7 +1329,7 @@ func battle(dt):
 	var offset=Vector3(cos(yaw),0,-sin(yaw))
 	anchor+=offset*.49
 	camera.position=anchor+Vector3(sin(yaw)*dist,(2.46+tight*.61 if duel else 2.41)+pitch,cos(yaw)*dist)
-	camera.look_at(anchor-offset*(.4 if duel else .0)+Vector3.UP*(1.86+tight*.19 if duel else 1.03))
+	camera.look_at(anchor-offset*(.4 if duel else .0)+Vector3.UP*(1.93+tight*.15 if duel else 1.03))
 	status.text="%s    %d / %d    %s" % [NAMES[hero],hp,maximum,"Ward" if shield>0 else ""]
 	notice.visible=message_time>0
 	var remaining=0
@@ -1326,10 +1396,22 @@ func verify():
 		await get_tree().process_frame
 	assert(int(JSON.parse_string(FileAccess.get_file_as_string("user://trial-test.json")).wins)==4)
 	assert(profile.open==3)
+	assert(profile.relics==[true,true,true,true])
+	equip(0)
+	assert(max_life()==LIFE[hero]+45)
+	equip(3)
+	assert(attack_power()==POWER[hero]+9)
+	equip(3)
+	assert(profile.equipped==-1)
 	mission=0
 	start()
 	shatter(columns[0].position,1)
 	assert(not columns[0].visible and columns[1].visible)
+	begin_sequence()
+	assert(mode=="cinematic")
+	director.play(camera,.05)
+	end_sequence()
+	assert(mode=="game" and camera.fov==43 and hud.visible)
 	var opponent=foes[0]
 	opponent.wind=.02
 	opponent.radius=2
@@ -1575,3 +1657,30 @@ func medallion(b,i):
 	b.add_theme_font_size_override("font_size",17)
 	b.button_down.connect(func():image.modulate=Color(1.65,1.5,1.35))
 	b.button_up.connect(func():image.modulate=Color.WHITE)
+
+const RELICS=["Lotus of Life","Wind Anklet","Wheel of Time","Flame of Lanka"]
+const BOONS=["+45 maximum health","+10 stamina per second","Skill cooldown reduced by 1.5 s","+9 attack power"]
+
+func max_life():
+	return LIFE[hero]+int(profile.rank[hero])*12+(45 if profile.equipped==0 else 0)
+
+func attack_power():
+	return POWER[hero]+int(profile.rank[hero])*4+(9 if profile.equipped==3 else 0)
+
+func equip(id):
+	if not profile.relics[id]:return
+	profile.equipped=-1 if profile.equipped==id else id
+	page("RELICS")
+
+func relic_screen():
+	var p=panel(menu,231,82,818,565)
+	label(p,"RELICS",Vector2(36,25),30,gold)
+	label(p,"Equip one blessing for your party leader.",Vector2(36,80),19)
+	for i in 4:
+		var y=139+84*i
+		var unlocked=profile.relics[i]
+		label(p,RELICS[i],Vector2(38,y),22,gold)
+		label(p,BOONS[i] if unlocked else "Win "+MISSIONS[i],Vector2(38,y+33),17)
+		var text="Remove" if profile.equipped==i else ("Equip" if unlocked else "Locked")
+		button(p,text,Rect2(584,y,196,56),equip.bind(i)).disabled=not unlocked
+	button(p,"Back",Rect2(584,481,196,56),lobby)

@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.godot/
+builds/
+*.blend[0-9]*
+*.zip
+*.keystore
+*.jks
+*.p12
+*.pem
+.env*
+.godot-editor/
+export_credentials.cfg

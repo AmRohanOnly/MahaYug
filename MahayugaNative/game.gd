@@ -90,7 +90,7 @@ func _ready() -> void:
 	var settings := Environment.new()
 	settings.background_mode=Environment.BG_SKY
 	var sky := Sky.new()
-	var sky_material=ShaderMaterial.new()
+	sky_material=ShaderMaterial.new()
 	sky_material.shader=preload("res://horizon.gdshader")
 	sky_material.set_shader_parameter("painting",load("res://assets/sky.png"))
 	sky.sky_material=sky_material
@@ -115,7 +115,8 @@ func _ready() -> void:
 	sun.light_color=Color("ffe0b2")
 	sun.light_energy=1.34
 	sun.shadow_enabled=true
-	sun.directional_shadow_max_distance=35
+	sun.directional_shadow_max_distance=24
+	sun.directional_shadow_mode=DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	add_child(sun)
 	var rim := DirectionalLight3D.new()
 	rim.rotation_degrees=Vector3(-24,140,0)
@@ -140,6 +141,17 @@ func _ready() -> void:
 	camera=Camera3D.new()
 	camera.fov=43
 	add_child(camera)
+	if baking:
+		set_process(false)
+		for id in 7:
+			var form=preload("res://assets/shiva.glb").instantiate()
+			add_child(form)
+			dress(form,id)
+			form.queue_free()
+		await get_tree().process_frame
+		print("BAKE_OK")
+		get_tree().quit()
+		return
 	build_ui()
 	if "--verify" in OS.get_cmdline_user_args():
 		set_process(false)
@@ -156,7 +168,7 @@ func _ready() -> void:
 		await get_tree().create_timer(3).timeout
 		get_viewport().get_texture().get_image().save_png("user://lobby.png")
 		start()
-		await get_tree().create_timer(2).timeout
+		await get_tree().create_timer(4).timeout
 		get_viewport().get_texture().get_image().save_png("user://gameplay.png")
 		print("FPS ",Engine.get_frames_per_second())
 		print("SMOKE_OK skeleton=",skeleton!=null," enemies=",foes.size())
@@ -169,6 +181,9 @@ func _ready() -> void:
 		cast(1)
 		await get_tree().create_timer(.22).timeout
 		get_viewport().get_texture().get_image().save_png("user://strike.png")
+		for sample in 5:
+			await get_tree().create_timer(1.0).timeout
+			print("BOSS_FPS ",Engine.get_frames_per_second())
 		for id in [1,2,3]:
 			select(id)
 			await get_tree().create_timer(.55).timeout
@@ -186,7 +201,7 @@ func find_skeleton(n: Node) -> Skeleton3D:
 func build_world() -> void:
 	for i in range(4):cylinder(self,Vector3(0,-.3-i*.25,0),13+i*.35,13+i*.35,.3,stone,64)
 	var tilemesh := BoxMesh.new()
-	tilemesh.size=Vector3(.97,.12,.97)
+	tilemesh.size=Vector3(.996,.12,.996)
 	var mm := MultiMesh.new()
 	mm.transform_format=MultiMesh.TRANSFORM_3D
 	mm.use_colors=true
@@ -201,29 +216,46 @@ func build_world() -> void:
 		mm.set_instance_color(i,Color(.32,.28,.35).darkened(randf()*.2))
 	var tiles := MultiMeshInstance3D.new()
 	tiles.multimesh=mm
-	var tilemat=mat(Color.WHITE)
-	tilemat.albedo_texture=load("res://assets/stone_diff.jpg")
-	tilemat.normal_enabled=true
-	tilemat.normal_texture=load("res://assets/stone_normal.jpg")
-	tilemat.uv1_triplanar=true
-	tilemat.uv1_scale=Vector3.ONE*.45
-	tilemat.vertex_color_use_as_albedo=true
+	var tilemat=ShaderMaterial.new()
+	tilemat.shader=preload("res://basalt.gdshader")
+	tilemat.set_shader_parameter("rock",load("res://assets/stone_diff.jpg"))
+	tilemat.set_shader_parameter("relief",load("res://assets/stone_normal.jpg"))
 	tiles.material_override=tilemat
 	add_child(tiles)
-	for r in [2.0,2.15,5.8,6.0,11.5,12.5]:torus(self,Vector3(0,.005,0),r,.025,metal)
+	for r in [11.5,12.5]:torus(self,Vector3(0,.005,0),r,.025,metal)
 	for i in range(24):
 		var a=i*TAU/24
 		var p=Vector3(sin(a)*12.5,0,cos(a)*12.5)
-		cylinder(self,p+Vector3(0,.4,0),.32,.25,.8,dark,8)
-		cylinder(self,p+Vector3(0,.85,0),.45,.45,.12,metal,12)
-		cylinder(self,p+Vector3(0,1.03,0),.12,.25,.3,fire,8)
-		if i%3==0:
-			var l := OmniLight3D.new()
-			l.position=p+Vector3.UP*1.3
+		var pillar=Node3D.new()
+		add_child(pillar)
+		pillar.position=p
+		columns.append(pillar)
+		cylinder(pillar,Vector3(0,.4,0),.32,.25,.8,stone,8)
+		cylinder(pillar,Vector3(0,.85,0),.45,.45,.12,metal,12)
+		cylinder(pillar,Vector3(0,1.03,0),.12,.25,.3,fire,8)
+		sparks(pillar,Vector3.UP*1.14,Color("ff6d0d"),26,Vector3(.13,.01,.11),.57)
+		if i%4==0:
+			var l=OmniLight3D.new()
+			l.position=Vector3.UP*1.3
 			l.light_color=Color("ff8b38")
 			l.light_energy=1.5
 			l.omni_range=4
-			add_child(l)
+			pillar.add_child(l)
+
+func shatter(origin,radius):
+	for pillar in columns:
+		if not pillar.visible or origin.distance_to(pillar.position)>radius:continue
+		pillar.hide()
+		if "--verify" in OS.get_cmdline_user_args():continue
+		for k in 7:
+			var piece=box(arena,pillar.position+Vector3.UP*.7,Vector3(.24,.18,.29),metal if k==1 else stone)
+			var v=Vector3(cos(k*2.4),0,sin(k*2.4))*(1.0+k*.23)
+			var tw=piece.create_tween()
+			tw.tween_property(piece,"position",piece.position+v*.4+Vector3.UP*(.5+.08*k),.25).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+			tw.parallel().tween_property(piece,"rotation",v*3,.25)
+			tw.tween_property(piece,"position",pillar.position+v-Vector3.UP*.24,.54).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+			tw.tween_callback(piece.queue_free)
+
 func style(bg: Color, border: Color) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
 	s.bg_color=bg
@@ -296,7 +328,7 @@ func _process(dt: float) -> void:
 			tone_phase+=TAU*(90+tone_left*500)/22050
 			tone_left-=1.0/22050
 	if mode=="lobby":
-		camera.position=Vector3(.24,1.37,4.57)
+		camera.position=Vector3(.12,1.16,4.52)
 		camera.look_at(Vector3(0,1.17,0))
 		if running:player.rotation.y+=dt*.45
 	elif mode=="game" and not paused:
@@ -368,27 +400,45 @@ func sphere(parent,p,s,m):
 	obj.scale=s
 	return obj
 
-var armour_mesh:ArrayMesh
+var sky_material:ShaderMaterial
+var columns=[]
+var baking="--bake" in OS.get_cmdline_user_args() and not OS.has_feature("template")
+var variants={}
+const Anatomy=preload("res://anatomy.gd")
 
-func fitted_mesh(src):
-	if armour_mesh:return armour_mesh
+func fitted_mesh(src,id):
+	if variants.has(id):return variants[id]
+	var path="res://assets/form_%d.res" % id
+	if not baking and ResourceLoader.exists(path):
+		variants[id]=load(path)
+		return variants[id]
 	# Store the bind pose coordinates separately from the animated surface.
-	armour_mesh=ArrayMesh.new()
+	var armour_mesh=ArrayMesh.new()
 	for i in src.get_surface_count():
 		var arrays=src.surface_get_arrays(i)
 		var material=src.surface_get_material(i)
 		if material and material.resource_name=="Indigo skin":
-			var pattern=PackedVector2Array()
-			for v in arrays[Mesh.ARRAY_VERTEX]:pattern.append(Vector2(v.x,v.y))
-			arrays[Mesh.ARRAY_TEX_UV2]=pattern
+			Anatomy.rebuild(arrays,id)
+		elif material and material.resource_name in ["Rudraksha","Antique gold"]:
+			var points=arrays[Mesh.ARRAY_VERTEX]
+			for j in points.size():
+				var v=points[j]
+				if v.y>1.13 and v.y<1.647:
+					points[j]=Anatomy.sculpt(v,id)
+					if material.resource_name=="Rudraksha":points[j].z+=.017
+			arrays[Mesh.ARRAY_VERTEX]=points
 		armour_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
 		armour_mesh.surface_set_material(i,material)
+	if baking:
+		var result=ResourceSaver.save(armour_mesh,path,ResourceSaver.FLAG_COMPRESS)
+		assert(result==OK)
+	variants[id]=armour_mesh
 	return armour_mesh
 
 func dress(body,id):
-	if id==0:return
 	for part in body.find_children("*","MeshInstance3D",true,false):
-		part.mesh=fitted_mesh(part.mesh)
+		part.mesh=fitted_mesh(part.mesh,id)
+		if baking:continue
 		for i in part.mesh.get_surface_count():
 			var original=part.mesh.surface_get_material(i)
 			if not original:continue
@@ -397,12 +447,15 @@ func dress(body,id):
 					var fitted=ShaderMaterial.new()
 					fitted.shader=preload("res://armour.gdshader")
 					fitted.set_shader_parameter("skin_color",Color(SKIN[id]))
-					fitted.set_shader_parameter("fabric",Color(CLOTH[id]))
-					fitted.set_shader_parameter("sleeves",id!=2)
+					fitted.set_shader_parameter("fabric",Color(CLOTH[id] if id else "a61a04"))
+					fitted.set_shader_parameter("sleeves",id not in [0,2,6])
+					fitted.set_shader_parameter("demon",id>=4)
 					part.set_surface_override_material(i,fitted)
-				"Tiger hide":part.set_surface_override_material(i,mat(Color(CLOTH[id]),.1))
+				"Tiger hide":
+					if id:part.set_surface_override_material(i,mat(Color(CLOTH[id]),.1))
+	if id==0 or (baking and id!=6):return
 	var head=Vector3(0,1.82,0)
-	var silk=mat(Color(CLOTH[id]))
+	var silk=mat(Color(CLOTH[id] if id else "a61a04"))
 	if id==3:
 		for side in [-1,1]:
 			for row in 4:
@@ -441,51 +494,77 @@ func dress(body,id):
 	cylinder(body,head+Vector3.UP*.265,.105,0,.2,metal,10)
 	sphere(body,head+Vector3(0,.1,.14),Vector3.ONE*.063,fire)
 	if id==6:
-		for sign_x in [-1,1]:
-			var pauldron=sphere(body,Vector3(.4*sign_x,1.51,0),Vector3(.73,.24,.42),metal)
-			pauldron.rotation.z=sign_x*.08
+		var obsidian=mat(Color("22131b"),.51,.36)
+		var ruby=mat(Color("ff1604"))
+		ruby.emission_enabled=true
+		ruby.emission=Color("ff0900")
+		ruby.emission_energy_multiplier=5
+		for side in [-1,1]:
+			sphere(body,Vector3(side*.038,1.79,.18),Vector3(.037,.014,.017),ruby)
+			sphere(body,Vector3(side*.042,1.739,.176),Vector3(.12,.025,.034),dark).rotation.z=-side*.31
+			for k in 4:
+				var plate=sphere(body,Vector3((.31+.028*k)*side,1.55-.038*k,0),Vector3(.392-k*.015,.145,.5),metal if k%2==0 else obsidian)
+				plate.rotation.z=side*.21
 			for k in 5:
-				var x=(k+1)*.222*sign_x
-				var h=1.555-.035*k
-				cylinder(body,Vector3(x,h,-.029),.113,.083,.19,metal,10)
-				sphere(body,Vector3(x,h-.045,.148),Vector3(.055,.052,.04),fire)
-				if k>=2:
-					var extension=sphere(body,Vector3(x,h-.045,.0),Vector3(.36,.145,.27),dark)
-					extension.rotation.z=.1*sign_x
-		for row in 3:
-			var band=torus(body,Vector3(0,1.36+row*.078,0),.253,.014,metal)
-			band.scale.z=.85
-			band.rotation.x=.23
-		var face=ArrayMesh.new()
-		var src=body.find_children("*","MeshInstance3D",true,false)[0].mesh
-		for i in src.get_surface_count():
-			var material=src.surface_get_material(i)
-			if not material or material.resource_name not in ["Indigo skin","Matted black hair","Ivory","Eyes"]:continue
-			var data=src.surface_get_arrays(i)
-			var points=data[Mesh.ARRAY_VERTEX]
-			var indices=data[Mesh.ARRAY_INDEX]
-			var surface=SurfaceTool.new()
-			surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-			var count=0
-			for f in range(0,indices.size(),3):
-				var height=points[indices[f]].y
-				if height<1.654 or height>1.94:continue
-				for k in 3:
-					var v=indices[f+k]
-					surface.set_normal(data[Mesh.ARRAY_NORMAL][v])
-					surface.add_vertex(points[v]-head)
-				count+=1
-			if count:
-				surface.set_material(mat(Color("73374c")) if material.resource_name=="Indigo skin" else (fire if material.resource_name=="Ivory" else material))
-				surface.commit(face)
+				var x=(k+1)*.15*side
+				if side==1 and k==4:continue
+				var y=1.615-.023*k
+				var collar=cylinder(body,Vector3(x,y,-.027*k),.106,.078,.165,obsidian,10)
+				collar.rotation.z=-.15*side
+				var overlap=sphere(body,Vector3(x,y-.061,-.027*k),Vector3(.315,.127,.26),metal)
+				overlap.rotation.z=-.14*side
+				torus(body,Vector3(x,y-.04,-.027*k),.096,.009,metal)
+			for k in 9:
+				var angle=k*.14
+				var jewel=sphere(body,Vector3(side*(.035+.277*sin(angle)),1.27+.245*(1-cos(angle)),.249-.073*sin(angle)),Vector3(.047,.042,.032),metal)
+		for k in 7:
+			var beard=cylinder(body,Vector3((k-3)*.019,1.674+.011*abs(k-3),.154),.002,.023,.113-.016*abs(k-3),dark,6)
+			beard.rotation.x=-.27
+		sphere(body,Vector3(0,1.27,.253),Vector3(.107,.134,.045),metal)
+		sphere(body,Vector3(0,1.27,.27),Vector3(.071,.099,.041),ruby)
+		var face
+		var path="res://assets/crown_faces.res"
+		if not baking and ResourceLoader.exists(path):
+			face=load(path)
+		else:
+			face=ArrayMesh.new()
+			var src=body.find_children("*","MeshInstance3D",true,false)[0].mesh
+			for i in src.get_surface_count():
+				var material=src.surface_get_material(i)
+				if not material or material.resource_name not in ["Indigo skin","Matted black hair","Ivory","Eyes"]:continue
+				var data=src.surface_get_arrays(i)
+				var points=data[Mesh.ARRAY_VERTEX]
+				var indices=data[Mesh.ARRAY_INDEX]
+				var surface=SurfaceTool.new()
+				surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+				var count=0
+				for f in range(0,indices.size(),3):
+					var height=points[indices[f]].y
+					if height<1.66 or height>1.94:continue
+					if points[indices[f]].z<-.025:continue
+					for k in 3:
+						var v=indices[f+k]
+						surface.set_normal(data[Mesh.ARRAY_NORMAL][v])
+						surface.add_vertex(points[v]-head)
+					count+=1
+				if count:
+					surface.set_material(mat(Color("633235")) if material.resource_name=="Indigo skin" else (ruby if material.resource_name=="Ivory" else material))
+					surface.index()
+					surface.commit(face)
+			if baking:
+				var result=ResourceSaver.save(face,path,ResourceSaver.FLAG_COMPRESS)
+				assert(result==OK)
+				return
 		for offset in range(-5,5):
 			if offset==0:continue
-			var p=head+Vector3(offset*.225,-.034*abs(offset),-.015*abs(offset))
+			var p=head+Vector3(offset*.15,-.024*abs(offset),-.027*abs(offset))
 			var copy=mesh(body,face,p,null)
-			copy.rotation.y=offset*.095
+			copy.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			copy.rotation.y=offset*.12
+			copy.scale=Vector3.ONE*(.76-.028*abs(offset))
 			cylinder(copy,Vector3.UP*.15,.139,.085,.14,metal,10)
 			cylinder(copy,Vector3.UP*.29,.095,0,.19,metal,10)
-			sphere(copy,Vector3(0,.15,.125),Vector3.ONE*.052,fire)
+			sphere(copy,Vector3(0,.15,.125),Vector3.ONE*.052,ruby)
 			for side in [-1,1]:
 				sphere(copy,Vector3(side*.039,-.085,.165),Vector3(.103,.022,.025),dark).rotation.z=-side*.34
 
@@ -508,7 +587,14 @@ func dress(body,id):
 func arm(parent,id):
 	var w=Node3D.new()
 	parent.add_child(w)
-	if id in [0,3,6]:
+	if id==6:
+		cylinder(w,Vector3(0,1.07,0),.026,.024,.49,metal,10)
+		sphere(w,Vector3(0,1.26,0),Vector3(.43,.092,.097),metal)
+		var blade=mat(Color("97a0af"),.81,.21)
+		cylinder(w,Vector3(0,1.64,0),.086,.061,.73,blade,4).scale.z=.31
+		cylinder(w,Vector3(0,2.113,0),.061,0,.22,blade,4).scale.z=.31
+		cylinder(w,Vector3(0,1.65,.023),.008,.003,.74,fire,6)
+	elif id in [0,3]:
 		w.add_child(preload("res://assets/trident.glb").instantiate())
 	elif id==1:
 		torus(w,Vector3(0,1.3,0),.26,.04,metal).rotation.x=PI/2
@@ -573,7 +659,7 @@ func spawn_wave():
 			unit(5,Vector3(0,0,-3),1450,1.48)
 			for side in [-1,1]:unit(4,Vector3(side*4,0,-4),270,1)
 		3:
-			unit(6,Vector3(0,0,-3),4300,2.05)
+			unit(6,Vector3(0,0,-3),4300,2.1)
 	if mission==2:
 		capture=0
 		if not seal:seal=torus(arena,Vector3.UP*.07,4.5,.06,fire)
@@ -664,6 +750,7 @@ func cast(kind):
 	attack=.44 if hero!=2 else .56
 	tone_left=.16+kind*.18
 	slash(kind)
+	shatter(player.position,min(radius,6.0))
 	for u in foes:
 		if u.hp>0 and player.position.distance_to(u.node.position)<=radius:
 			if kind==0 and hero==1 and u!=victim:continue
@@ -691,6 +778,7 @@ func update_unit(u,dt):
 		u.wind-=dt
 		if u.wind<=0:
 			var p=u.ring.position
+			shatter(p,u.radius)
 			u.ring.queue_free()
 			u.ring=null
 			u.swing=.39
@@ -763,6 +851,7 @@ func clear(parent):
 		child.queue_free()
 
 func lobby():
+	sky_material.set_shader_parameter("war",false)
 	dais.show()
 	field.hide()
 	sunlight.light_color=Color("ffe0b2")
@@ -779,7 +868,7 @@ func lobby():
 	clear(menu)
 	player.position=Vector3.ZERO
 	jump=0
-	player.rotation=Vector3(0,.21,0)
+	player.rotation=Vector3(0,.36,0)
 	model.position.y=0
 	running=false
 	attack=0
@@ -909,7 +998,7 @@ func build_ui():
 	status=label(hud,"",Vector2(38,29),18,gold)
 	for i in 4:
 		var g=ProgressBar.new()
-		g.position=Vector2(39,65+i*24) if i<3 else Vector2(397,74)
+		g.position=Vector2(39,65+i*24) if i<3 else Vector2(397,42)
 		g.size=Vector2(270 if i<3 else 482,14)
 		g.show_percentage=false
 		var track=StyleBoxFlat.new()
@@ -920,8 +1009,8 @@ func build_ui():
 		hud.add_child(g)
 		g.size.y=13
 		gauges.append(g)
-	banner=label(hud,"",Vector2(397,30),23,gold)
-	notice=label(hud,"",Vector2(0,542),26)
+	banner=label(hud,"",Vector2(397,8),21,gold)
+	notice=label(hud,"",Vector2(0,649),21)
 	notice.size.x=1280
 	notice.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	notice.mouse_filter=Control.MOUSE_FILTER_IGNORE
@@ -962,6 +1051,8 @@ func draw_stick():
 	stick.draw_circle(move_input*63,34,Color("e8c78daf"))
 
 func start():
+	for pillar in columns:pillar.show()
+	sky_material.set_shader_parameter("war",true)
 	dais.hide()
 	field.show()
 	if arena:arena.queue_free()
@@ -1143,6 +1234,7 @@ func battle(dt):
 		var next=3 if foes[0].hp<=foes[0].max*.3 else (2 if foes[0].hp<=foes[0].max*.665 else 1)
 		if next>phase:
 			phase=next
+			for k in range(phase-2,24,3):shatter(columns[k].position,.5)
 			announce("RAVANA    •    PHASE %d" % phase)
 			for s in [-1,1]:unit(4,Vector3(s*5,0,-4),240,1)
 	for u in foes+friends:
@@ -1160,9 +1252,14 @@ func battle(dt):
 		spawn_wave()
 		save()
 	var anchor=player.position
-	var dist=7.5 if stage==3 else 5.8
-	camera.position=anchor+Vector3(sin(yaw)*dist,2.85+pitch,cos(yaw)*dist)
-	camera.look_at(anchor+Vector3.UP*(1.64 if stage==3 else 1.06))
+	var duel=stage==3 and foes[0].hp>0
+	var separation=player.position.distance_to(foes[0].node.position) if duel else 7.
+	var tight=clampf((4.5-separation)/3.5,0,1)
+	var dist=5.65+tight*1.5 if duel else 5.1
+	var offset=Vector3(cos(yaw),0,-sin(yaw))
+	anchor+=offset*.49
+	camera.position=anchor+Vector3(sin(yaw)*dist,(2.46+tight*.61 if duel else 2.41)+pitch,cos(yaw)*dist)
+	camera.look_at(anchor-offset*(.4 if duel else .0)+Vector3.UP*(1.86+tight*.19 if duel else 1.03))
 	status.text="%s    %d / %d    %s" % [NAMES[hero],hp,maximum,"Ward" if shield>0 else ""]
 	notice.visible=message_time>0
 	var remaining=0
@@ -1231,6 +1328,8 @@ func verify():
 	assert(profile.open==3)
 	mission=0
 	start()
+	shatter(columns[0].position,1)
+	assert(not columns[0].visible and columns[1].visible)
 	var opponent=foes[0]
 	opponent.wind=.02
 	opponent.radius=2
@@ -1299,6 +1398,7 @@ func mission_tick(dt):
 		storm-=dt
 		if impact and storm<=0:
 			var center=impact.position
+			shatter(center,2.3)
 			if player.position.distance_to(center)<2.3 and dodge<=0 and shield<=0 and jump<.25:
 				hp=max(0,hp-29)
 				flash.color.a=.38

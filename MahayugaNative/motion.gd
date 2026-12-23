@@ -54,7 +54,7 @@ func tick(dt,remaining,duration,combo,air=0.0,roll=0.0,wind=0.0):
 	var heavy=kind in [2,5,6]
 	var thrust=hit*(1.18 if heavy else .94)
 	var lean=.09+run*.19+low*.75+hit*.28-anticipation*.14-recoil*.31
-	body.position.y=lift*1.23-low*.19+absf(walk)*.046-.036*hit
+	body.position.y=lift*1.23-low*.19+absf(walk)*.046-.112*hit
 	rotate_joint("hips",Vector3(0,.12*walk+.16*twist*hit,.09*low))
 	rotate_joint("chest",Vector3(lean-.025*idle,(-.24*walk+.09+twist*(anticipation*.45-hit*.69)),.06*walk-.19*hit*twist))
 	rotate_joint("head",Vector3(-lean*.72+.015*idle,-.1+.13*walk+.31*hit*twist,.02*idle))
@@ -62,15 +62,17 @@ func tick(dt,remaining,duration,combo,air=0.0,roll=0.0,wind=0.0):
 		var side=str(d)
 		var swing=walk*d
 		var knee=maxf(0,cos(step)*d)*run
-		rotate_joint("thigh"+side,Vector3(-swing*.61-.14*knee-(.86 if d==1 else .4)*lift-.68*low-.15*hit*d,d*.045,-d*.035))
-		rotate_joint("shin"+side,Vector3(.91*knee+.86*lift+.99*low+.21*hit,0,0))
+		rotate_joint("thigh"+side,Vector3(-swing*.61-.14*knee-(.86 if d==1 else .4)*lift-.68*low-.46*hit*d,d*.045,-d*.035))
+		rotate_joint("shin"+side,Vector3(.91*knee+.86*lift+.99*low+.32*hit,0,0))
 		var off=d==1
 		var arm_arc=swing*.52+(.14 if off else -.07)
 		arm_arc+=.31*hit if off else (.77*anticipation-thrust)
-		var close=.41 if off else .19
+		var close=.32 if off else -.035
+		if kind==6:close-=.27
 		rotate_joint("arm"+side,Vector3(arm_arc,-d*.15-hit*.42*twist,d*(-close+.14*run+.32*lift+.21*hit)))
-		rotate_joint("forearm"+side,Vector3(-.28-.45*run-.27*low-.42*anticipation+.21*hit,0,-.07*d))
+		rotate_joint("forearm"+side,Vector3(-.28-.45*run-.27*low-.42*anticipation+.32*hit,0,-.11*d))
 	var delta=rig.get_bone_global_pose(wrist)*rig.get_bone_global_rest(wrist).affine_inverse()
 	var grip=actor.to_local(rig.to_global(delta*Vector3(-.553,1.146,.235)))
-	tool.rotation=Vector3(.055+.06*idle+.28*run-.73*anticipation+hit*(1.68 if chop else 1.29),hit*twist*.85,.08+twist*hit*.96)
+	tool.rotation=Vector3(.055+.06*idle+.28*run-.73*anticipation+hit*(1.68 if chop else 1.29),hit*twist*.85,.12+twist*hit*1.11)
+	if kind==6:tool.rotation.z+=.81*(1-hit)
 	tool.position=grip-tool.basis*Vector3(0,1.065,0)

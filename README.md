@@ -2,7 +2,15 @@
 
 The current project is in MahayugaNative. Open project.godot with Godot 4.8. Shiva is editable in source/Shiva.blend using Blender 4.5. The Windows and Android presets use standard installed export templates and local signing settings.
 
-This development build contains a courtyard training scene. Movement uses WASD, mouse drag turns the camera, J strikes, Space dodges and Q triggers Divine Wave. Character deformation, materials and performance still need work. The Android arm64 debug APK passed signing verification. The Windows scene ran on Intel Iris Xe. Phone testing and sustained 30 FPS remain unverified.
+## Native campaign preview 0.2
+
+Pick a portrait, then Play. The Missions panel selects unlocked encounters. Clear each encounter to unlock the next. The four battles share a 3D courtyard and progress through guards, archers, a gatekeeper and three phases of Ravana. Rain of Fire adds meteors, The Last Sanctuary requires holding the gold circle each wave, and The Ten Crowns removes companions. XP, currency, hero ranks, potion stock, wins and unlocked missions persist locally. Replays start at wave one. Use the same installation to retain progress.
+
+Move with WASD or the left stick. Hold Shift or push the stick fully to sprint. Drag to aim, L to toggle automatic targeting, J or click for a three-hit chain, Q for the hero skill, R for a charged ultimate, Space to dodge, F to jump and H to heal. Escape pauses. Avoid the red rings as they resolve. All combat actions have touch controls.
+
+The characters share a rig. Their weapons, colors, accessories, stats and skills vary. The supplied lobby illustration provides portraits, title and mission art. Native models, motion and scenery are early work. Offline single-player only. The APK is debug signed for arm64. Mobile play and sustained performance need device testing.
+
+Run Godot with --headless --path MahayugaNative --quit-after 450 -- --verify and check for VERIFY_OK and no script errors. The test simulates combat, including automated positioning and timed jumps, and uses a separate test save. Run with --path MahayugaNative -- --smoke to capture the lobby, combat and boss in the Godot user directory.
 
 The root browser project and previews document an earlier prototype. They do not represent the native build.
 

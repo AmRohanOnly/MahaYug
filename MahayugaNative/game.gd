@@ -13,20 +13,15 @@ var status: Label
 var mode := "lobby"
 var clock := 0.0
 var yaw := 0.0
-var distance := 5.5
 var attack := 0.0
 var dodge := 0.0
 var special := 0.0
 var stamina := 100.0
 var move_input := Vector2.ZERO
 var touch_keys := {}
-var targets: Array[Node3D] = []
-var rings: Array[MeshInstance3D] = []
-var hits := 0
-var challenge := 0
+
 var running := false
 var paused := false
-var strike_count := 0
 var sound := true
 var audio: AudioStreamPlayer
 var playback: AudioStreamGeneratorPlayback
@@ -106,6 +101,7 @@ func _ready() -> void:
 	env.environment=settings
 	add_child(env)
 	var sun := DirectionalLight3D.new()
+	sunlight=sun
 	sun.rotation_degrees=Vector3(-32,-40,0)
 	sun.light_color=Color("ffe0b2")
 	sun.light_energy=1.0
@@ -139,41 +135,24 @@ func _ready() -> void:
 	add_child(audio)
 	audio.play()
 	playback=audio.get_stream_playback()
-	if FileAccess.file_exists("user://progress.json"):
-		var saved=JSON.parse_string(FileAccess.get_file_as_string("user://progress.json"))
-		if saved is Dictionary: strike_count=int(saved.get("strikes",0))
 	if "--smoke" in OS.get_cmdline_user_args():
 		await get_tree().create_timer(3).timeout
 		get_viewport().get_texture().get_image().save_png("user://lobby.png")
 		start()
 		await get_tree().create_timer(2).timeout
 		get_viewport().get_texture().get_image().save_png("user://gameplay.png")
-		print("SMOKE_OK skeleton=",skeleton!=null," targets=",targets.size())
+		print("FPS ",Engine.get_frames_per_second())
+		print("SMOKE_OK skeleton=",skeleton!=null," enemies=",foes.size())
+		for u in foes:u.node.queue_free()
+		foes.clear()
+		stage=3
+		spawn_wave()
+		await get_tree().create_timer(2).timeout
+		get_viewport().get_texture().get_image().save_png("user://boss.png")
 		get_tree().quit()
 	if "--verify" in OS.get_cmdline_user_args():
-		start()
-		assert(skeleton != null)
-		player.position=targets[0].position+Vector3(0,0,1)
-		for i in range(4):
-			attack=0
-			strike()
-		assert(not targets[0].visible)
-		assert(challenge==1)
-		var saved_hits=hits
-		paused=true
-		attack=0
-		strike()
-		assert(hits==saved_hits)
-		paused=false
-		stamina=100
-		evade()
-		assert(stamina==75)
-		save()
-		assert(FileAccess.file_exists("user://progress.json"))
-		lobby()
-		assert(mode=="lobby")
-		print("VERIFY_OK rig, damage, target defeat, pause, dodge, save, lobby")
-		get_tree().quit()
+		set_process(false)
+		await verify()
 
 func find_skeleton(n: Node) -> Skeleton3D:
 	if n is Skeleton3D:return n
@@ -255,23 +234,11 @@ func build_world() -> void:
 	# Repeated pillars form a ceremonial entrance with visible depth.
 	for side in [-1,1]:
 		for j in range(6):
-			var p=Vector3(side*5,0,-7-j*2.3)
+			var p=Vector3(side*5,0,-13-j*2.3)
 			cylinder(self,p+Vector3.UP*.2,.52,.52,.4,metal,8)
 			cylinder(self,p+Vector3.UP*2.2,.3,.24,4,stone,12)
 			for h in [.6,3.6,4.0]:cylinder(self,p+Vector3.UP*h,.4,.4,.16,metal,12)
-	box(self,Vector3(0,4.3,-7),Vector3(11,.55,1),stone)
-	for i in range(3):
-		var target := Node3D.new()
-		target.position=Vector3((i-1)*3,0,-5-abs(i-1))
-		target.set_meta("health",100)
-		add_child(target)
-		cylinder(target,Vector3(0,.8,0),.12,.1,1.6,dark)
-		var shield=cylinder(target,Vector3(0,1.25,0),.42,.42,.12,metal)
-		shield.rotation.x=PI/2
-		var ring=torus(target,Vector3(0,1.25,.08),.3,.025,fire)
-		ring.rotation.x=PI/2
-		targets.append(target)
-
+	box(self,Vector3(0,4.3,-13),Vector3(11,.55,1),stone)
 func style(bg: Color, border: Color) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
 	s.bg_color=bg
@@ -308,100 +275,6 @@ func button(parent: Control,text: String,rect: Rect2,fn: Callable) -> Button:
 	parent.add_child(b)
 	return b
 
-func build_ui() -> void:
-	var canvas := CanvasLayer.new()
-	add_child(canvas)
-	ui=Control.new()
-	ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	ui.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	canvas.add_child(ui)
-	menu=Control.new()
-	menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	menu.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	ui.add_child(menu)
-	label(menu,"M A H A Y U G A",Vector2(405,35),44,gold)
-	label(menu,"G O D S   V S   R A V A N A",Vector2(450,93),21)
-	label(menu,"THE FALL OF LANKA",Vector2(65,247),26,gold)
-	label(menu,"A sacred threshold.\nA kingdom beyond the clouds.\nEnter the courtyard and master the trident.",Vector2(65,295),17)
-	button(menu,"ENTER LANKA",Rect2(65,410,245,58),start)
-	button(menu,"CHARACTER TURN",Rect2(65,480,245,48),func(): running=not running)
-	button(menu,"SOUND ON / OFF",Rect2(65,540,245,45),func(): sound=not sound)
-	label(menu,"SHIVA",Vector2(585,598),34,gold)
-	label(menu,"The divine warrior",Vector2(560,640),19)
-	label(menu,"VISUAL MILESTONE 01",Vector2(965,625),17,gold)
-	label(menu,"Shiva • Lanka courtyard",Vector2(965,653),15)
-	hud=Control.new()
-	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	hud.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	ui.add_child(hud)
-	hud.hide()
-	status=label(hud,"",Vector2(30,25),20,gold)
-	button(hud,"LOBBY",Rect2(1110,25,140,45),lobby)
-	label(hud,"WASD move • Drag to look • Space dodge • Click / J strike • Q divine wave • Esc pause",Vector2(170,685),16)
-	for item in [["W",Vector2(110,500)],["A",Vector2(40,570)],["S",Vector2(110,570)],["D",Vector2(180,570)]]:
-		var key:String=item[0]
-		var b=button(hud,key,Rect2(item[1],Vector2(60,60)),func(): pass)
-		b.button_down.connect(func():touch_keys[key]=true)
-		b.button_up.connect(func():touch_keys[key]=false)
-	button(hud,"STRIKE",Rect2(1100,570,150,75),strike)
-	button(hud,"DODGE",Rect2(945,610,135,55),evade)
-	button(hud,"DIVINE WAVE",Rect2(1050,490,200,55),wave)
-
-func start() -> void:
-	mode="game"
-	paused=false
-	menu.hide()
-	hud.show()
-	player.position=Vector3(0,0,3)
-	player.rotation.y=PI
-	yaw=0
-	for t in targets:t.visible=true;t.set_meta("health",100)
-	hits=0
-	challenge=0
-
-func lobby() -> void:
-	mode="lobby"
-	menu.show()
-	hud.hide()
-	player.position=Vector3.ZERO
-	player.rotation=Vector3.ZERO
-	paused=false
-	save()
-
-func save() -> void:
-	var f=FileAccess.open("user://progress.json",FileAccess.WRITE)
-	if f:f.store_string(JSON.stringify({"strikes":strike_count}))
-
-func strike() -> void:
-	if mode!="game" or paused or attack>0:return
-	attack=.6
-	tone_left=.17
-	strike_count+=1
-	for t in targets:
-		if t.visible and player.position.distance_to(t.position)<2.5:
-			var health=int(t.get_meta("health"))-25
-			t.set_meta("health",health)
-			hits+=1
-			if health<=0:t.hide();challenge+=1
-	effect(player.position+Vector3.UP*.1,1.7)
-	if challenge==3:save()
-
-func evade() -> void:
-	if stamina>=25 and dodge<=0 and not paused:
-		dodge=.28
-		stamina-=25
-
-func wave() -> void:
-	if special>0 or mode!="game" or paused:return
-	special=6
-	tone_left=.4
-	effect(player.position+Vector3.UP*.1,6)
-	for t in targets:
-		if t.visible and player.position.distance_to(t.position)<6:
-			t.set_meta("health",int(t.get_meta("health"))-50)
-			hits+=1
-			if int(t.get_meta("health"))<=0:t.hide();challenge+=1
-
 func effect(p: Vector3, radius: float) -> void:
 	var m=mat(Color("75eaff"))
 	m.emission_enabled=true
@@ -414,17 +287,6 @@ func effect(p: Vector3, radius: float) -> void:
 	tween.tween_property(ring,"scale",Vector3.ONE*radius,.55)
 	tween.tween_property(m,"albedo_color:a",0.0,.55)
 	tween.chain().tween_callback(ring.queue_free)
-
-func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo:
-		match event.keycode:
-			KEY_ESCAPE:paused=not paused
-			KEY_J:strike()
-			KEY_SPACE:evade()
-			KEY_Q:wave()
-	if event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT:strike()
-	if event is InputEventMouseMotion and event.button_mask!=0:yaw-=event.relative.x*.006
-	if event is InputEventScreenDrag:yaw-=event.relative.x*.006
 
 func held(code: Key, touch: String) -> float:
 	return 1.0 if Input.is_physical_key_pressed(code) or touch_keys.get(touch,false) else 0.0
@@ -440,36 +302,28 @@ func _process(dt: float) -> void:
 		var count=playback.get_frames_available()
 		for i in count:
 			var v=sin(tone_phase)*.12*min(1.0,tone_left*6) if sound and tone_left>0 else 0.0
+			if sound:
+				music_time+=1.0/22050
+				var beat=music_time*(2.4 if mode=="game" else 1.6)
+				var note=NOTES[int(beat)%8]
+				var t=fmod(beat,1.0)
+				v+=.023*sin(TAU*73.415*music_time)+.035*sin(TAU*note*t*.5)*sin(PI*t)*exp(-2*t)
+				if mode=="game":v+=.06*sin(102*t-30*t*t)*exp(-9*t)
 			playback.push_frame(Vector2(v,v))
 			tone_phase+=TAU*(90+tone_left*500)/22050
 			tone_left-=1.0/22050
 	if mode=="lobby":
-		camera.position=Vector3(0,1.40,4.45)
+		camera.position=Vector3(0,1.40,4.28)
 		camera.look_at(Vector3(0,1.05,0))
 		if running:player.rotation.y+=dt*.45
-	else:
-		var movement=Vector3.ZERO
-		if not paused:
-			attack=max(0,attack-dt)
-			dodge=max(0,dodge-dt)
-			special=max(0,special-dt)
-			stamina=min(100,stamina+dt*18)
-			var input=Vector2(held(KEY_D,"D")-held(KEY_A,"A"),held(KEY_S,"S")-held(KEY_W,"W"))
-			movement=Vector3(input.x,0,input.y).rotated(Vector3.UP,yaw).normalized()
-			if dodge>0 and movement.length()<.1:movement=Vector3(0,0,-1).rotated(Vector3.UP,yaw)
-			player.position+=movement*dt*(7.5 if dodge>0 else 2.8)
-			var flat=Vector2(player.position.x,player.position.z)
-			if flat.length()>12:flat=flat.normalized()*12;player.position.x=flat.x;player.position.z=flat.y
-			if movement.length()>.1:player.rotation.y=lerp_angle(player.rotation.y,atan2(movement.x,movement.z),dt*12)
-		camera.position=player.position+Vector3(sin(yaw)*distance,2.9,cos(yaw)*distance)
-		camera.look_at(player.position+Vector3(0,1.1,0))
-		running=movement.length()>.1
-		status.text="SHIVA   •   STAMINA %d\nCourtyard trials  %d / 3   •   Hits %d\n%s" % [stamina,challenge,hits,"PAUSED" if paused else ("Trial complete • Return to the lobby" if challenge>=3 else "Approach the golden targets and strike")]
+	elif mode=="game" and not paused:
+		battle(dt)
+	else:return
 	var cycle=sin(clock*10)*.52 if mode=="game" and running else 0.0
 	pose("thigh-1",Vector3(cycle,0,0));pose("thigh1",Vector3(-cycle,0,0))
 	pose("shin-1",Vector3(max(0,-cycle)*.7,0,0));pose("shin1",Vector3(max(0,cycle)*.7,0,0))
 	pose("chest",Vector3(0,sin(attack/.6*PI)*.55 if attack>0 else sin(clock*1.6)*.015,0))
-	pose("arm-1",Vector3(-cycle*.2,0,-.12));pose("arm1",Vector3(cycle*.2,0,.12))
+	pose("arm-1",Vector3(-cycle*.2-.35*sin(attack*5),0,-.12));pose("arm1",Vector3(cycle*.2,0,.12))
 	var swing=sin(attack/.6*PI) if attack>0 else 0.0
 	weapon.rotation.x=swing*1.22
 	var grip=Vector3(-.553,1.146,.235)
@@ -479,6 +333,873 @@ func _process(dt: float) -> void:
 			var skinning=skeleton.get_bone_global_pose(hand)*skeleton.get_bone_global_rest(hand).affine_inverse()
 			grip=player.to_local(skeleton.to_global(skinning*grip))
 	weapon.position=grip-weapon.basis*Vector3(0,1.065,0)
-	model.position.y=abs(cycle)*.025
+	model.position.y=abs(cycle)*.025+sin(jump/.72*PI)*1.25
 
+
+
+
+
+const NOTES=[146.83,220.0,293.66,261.63,220.0,196.0,164.81,196.0]
+const NAMES=["Shiva","Vishnu","Hanuman","Durga"]
+const ROLES=["Guardian","Protector","Vanguard","Huntress"]
+const SKILLS=["Divine ward","Healing tide","Earthbreaker","Flame surge"]
+const SUPER=["Tandava","Sudarshana","Mountain fall","Shakti"]
+const LIFE=[260,195,230,185]
+const POWER=[27,21,36,30]
+const REACH=[3.2,8.0,2.9,3.7]
+const SKIN=["5777da","359adb","b76639","cc8964","603e61","863537","632747"]
+const CLOTH=["","1544ab","bc2417","c10d25","251933","362644","710f26"]
+const CHAPTER=["The outer gate","The archers of Lanka","The gatekeeper","Ravana"]
+const FILE="user://campaign.json"
+var profile={"hero":0,"gold":100,"gems":0,"xp":0,"open":0,"wins":0,"kills":0,"rank":[0,0,0,0],"potions":2,"quest":false,"day":"","sound":true,"lite":false,"best":0}
+var hero=0
+var hp=0
+var maximum=0
+var energy=0
+var shield=0.0
+var jump=0.0
+var combo=0
+var chain=0.0
+var stage=0
+var phase=1
+var foes=[]
+var friends=[]
+var locked=true
+var arena:Node3D
+var gauges=[]
+var actions=[]
+var banner:Label
+var notice:Label
+var message_time=0.0
+var elapsed=0.0
+var radar:Control
+var stick:Control
+var finger=-1
+var pitch=0.0
+var testing="--verify" in OS.get_cmdline_user_args() or "--smoke" in OS.get_cmdline_user_args()
+var portrait=preload("res://assets/lobby.jpg")
+var hazard:StandardMaterial3D
+var flash:ColorRect
+var combo_text:Label
+
+func load_profile():
+	if not testing and FileAccess.file_exists(FILE):
+		var data=JSON.parse_string(FileAccess.get_file_as_string(FILE))
+		if data is Dictionary:
+			profile.merge(data,true)
+	hero=int(profile.hero)
+	sound=profile.sound
+	get_viewport().scaling_3d_scale=.73 if profile.lite else 1.0
+
+func save():
+	var f=FileAccess.open("user://trial-test.json" if testing else FILE,FileAccess.WRITE)
+	if f:f.store_string(JSON.stringify(profile))
+
+func sphere(parent,p,s,m):
+	var shape=SphereMesh.new()
+	shape.radial_segments=12
+	shape.rings=7
+	var obj=mesh(parent,shape,p,m)
+	obj.scale=s
+	return obj
+
+func dress(body,id):
+	if id==0:return
+	for part in body.find_children("*","MeshInstance3D",true,false):
+		for i in part.mesh.get_surface_count():
+			var original=part.mesh.surface_get_material(i)
+			if not original:continue
+			match original.resource_name:
+				"Indigo skin":part.set_surface_override_material(i,mat(Color(SKIN[id])))
+				"Tiger hide":part.set_surface_override_material(i,mat(Color(CLOTH[id]),.1))
+	var head=Vector3(0,1.82,0)
+	var silk=mat(Color(CLOTH[id]))
+	if id==3:
+		cylinder(body,Vector3(0,.75,0),.37,.18,.64,silk)
+		cylinder(body,Vector3(0,.45,0),.38,.37,.045,metal)
+		sphere(body,Vector3(0,1.36,0),Vector3(.53,.53,.36),silk)
+		sphere(body,Vector3(0,1.49,-.15),Vector3(.43,.92,.23),dark)
+	if id==2:
+		sphere(body,head+Vector3(0,-.08,.115),Vector3(.18,.12,.12),mat(Color("e6986a")))
+		var tail=torus(body,Vector3(0,.94,-.36),.31,.034,mat(Color("a6522e")))
+		tail.rotation.z=PI/2
+	if id>=4 or id==1:
+		sphere(body,Vector3(0,1.36,0),Vector3(.56,.56,.37),silk)
+		for s in [-1,1]:
+			sphere(body,Vector3(s*.24,1.51,0),Vector3(.24,.18,.32),metal)
+			if id>=4:cylinder(body,head+Vector3(s*.125,.13,0),.052,0,.22,metal,8).rotation.z=-s*.45
+	cylinder(body,head+Vector3.UP*.11,.15,.1,.17,metal,10)
+	cylinder(body,head+Vector3.UP*.265,.105,0,.2,metal,10)
+	sphere(body,head+Vector3(0,.1,.14),Vector3.ONE*.063,fire)
+	if id==6:
+		var face=ArrayMesh.new()
+		var src=body.find_children("*","MeshInstance3D",true,false)[0].mesh
+		for i in src.get_surface_count():
+			var material=src.surface_get_material(i)
+			if not material or material.resource_name not in ["Indigo skin","Matted black hair","Ivory","Eyes"]:continue
+			var data=src.surface_get_arrays(i)
+			var points=data[Mesh.ARRAY_VERTEX]
+			var indices=data[Mesh.ARRAY_INDEX]
+			var surface=SurfaceTool.new()
+			surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+			var count=0
+			for f in range(0,indices.size(),3):
+				var height=points[indices[f]].y
+				if height<1.636 or height>1.94:continue
+				for k in 3:
+					var v=indices[f+k]
+					surface.set_normal(data[Mesh.ARRAY_NORMAL][v])
+					surface.add_vertex(points[v]-head)
+				count+=1
+			if count:
+				surface.set_material(mat(Color("73374c")) if material.resource_name=="Indigo skin" else (fire if material.resource_name=="Ivory" else material))
+				surface.commit(face)
+		for offset in range(-5,5):
+			if offset==0:continue
+			var p=head+Vector3(offset*.235,-.03*abs(offset),-.066*abs(offset))
+			var copy=mesh(body,face,p,null)
+			copy.rotation.y=offset*.095
+			cylinder(copy,Vector3.UP*.15,.139,.085,.14,metal,10)
+			cylinder(copy,Vector3.UP*.29,.095,0,.19,metal,10)
+			sphere(copy,Vector3(0,.15,.125),Vector3.ONE*.052,fire)
+			for side in [-1,1]:
+				sphere(copy,Vector3(side*.039,-.085,.165),Vector3(.103,.022,.025),dark).rotation.z=-side*.34
+
+
+func arm(parent,id):
+	var w=Node3D.new()
+	parent.add_child(w)
+	if id in [0,3,6]:
+		w.add_child(preload("res://assets/trident.glb").instantiate())
+	elif id==1:
+		torus(w,Vector3(0,1.3,0),.26,.04,metal).rotation.x=PI/2
+		torus(w,Vector3(0,1.3,0),.3,.013,fire).rotation.x=PI/2
+	else:
+		cylinder(w,Vector3(0,1.29,0),.027,.032,.94,metal,10)
+		if id in [2,5]:
+			sphere(w,Vector3(0,1.75,0),Vector3(.38,.46,.38),metal)
+			torus(w,Vector3(0,1.75,0),.19,.018,fire)
+		else:cylinder(w,Vector3(0,1.82,0),.09,0,.52,metal,6)
+	return w
+
+func select(id):
+	hero=id
+	profile.hero=id
+	model.queue_free()
+	weapon.queue_free()
+	model=preload("res://assets/shiva.glb").instantiate()
+	player.add_child(model)
+	skeleton=find_skeleton(model)
+	dress(model,id)
+	weapon=arm(player,id)
+	player.scale=Vector3(.84,1,.9) if id==3 else Vector3.ONE
+	lobby()
+
+func unit(id,p,life,scale_factor):
+	if id>=4:life=int(life*(1+mission*.24))
+	var n=Node3D.new()
+	arena.add_child(n)
+	n.position=p
+	n.scale=Vector3.ONE*scale_factor
+	var body=preload("res://assets/shiva.glb").instantiate()
+	n.add_child(body)
+	dress(body,id)
+	var w=arm(n,id)
+	w.position=Vector3(-.55,.08,.235)
+	var tag=Label3D.new()
+	tag.position.y=2.24
+	tag.font_size=26
+	tag.visible=id==4
+	tag.pixel_size=.006
+	tag.billboard=BaseMaterial3D.BILLBOARD_ENABLED
+	tag.modulate=Color("80e9ff") if id<4 else Color("ffbd88")
+	n.add_child(tag)
+	var u={"node":n,"id":id,"hp":life,"max":life,"cd":.7+randf(),"wind":0.0,"ring":null,"radius":0.0,"tag":tag,"w":w,"rig":find_skeleton(body),"swing":0.0,"count":0,"archer":false}
+	(friends if id<4 else foes).append(u)
+	return u
+
+func announce(msg):
+	notice.text=msg
+	message_time=2.2
+
+func spawn_wave():
+	phase=1
+	match stage:
+		0,1:
+			for i in range(3+stage):
+				var u=unit(4,Vector3((i-1.5)*2,0,-4+i%2),240+stage*80,.93)
+				u.archer=stage==1 and i%2==0
+		2:
+			unit(5,Vector3(0,0,-3),1450,1.48)
+			for side in [-1,1]:unit(4,Vector3(side*4,0,-4),270,1)
+		3:
+			unit(6,Vector3(0,0,-3),4300,2.05)
+	if mission==2:
+		capture=0
+		if not seal:seal=torus(arena,Vector3.UP*.07,4.5,.06,fire)
+		seal.show()
+	announce(RULES[mission] if stage==0 else CHAPTER[stage].to_upper())
+	yaw=0
+	player.position=Vector3(0,0,4)
+	for i in friends.size():
+		friends[i].node.position=Vector3((i-1)*2.5,0,5.6)
+		friends[i].hp=min(110,friends[i].hp+35)
+	hp=min(maximum,hp+35)
+
+func closest(p,units):
+	var best=null
+	var d=INF
+	for u in units:
+		if u.hp<=0:continue
+		var dist=p.distance_squared_to(u.node.position)
+		if dist<d:
+			d=dist
+			best=u
+	return best
+
+func hurt(u,amount):
+	if u.hp<=0 or amount<=0:return
+	u.hp=max(0,u.hp-amount)
+	var p=u.node.position+Vector3.UP*1.55
+	var t=Label3D.new()
+	arena.add_child(t)
+	t.position=p
+	t.billboard=BaseMaterial3D.BILLBOARD_ENABLED
+	t.text=str(amount)
+	t.modulate=Color("ffe099")
+	t.font_size=58
+	var tween=t.create_tween()
+	tween.tween_property(t,"position:y",p.y+.92,.52)
+	tween.tween_callback(t.queue_free)
+	if u.hp==0:
+		if u.ring:u.ring.queue_free()
+		u.node.hide()
+		if u.id>=4:
+			profile.kills+=1
+			profile.gold+=6
+			profile.xp+=5
+			effect(u.node.position,.8)
+
+func cast(kind):
+	if mode!="game" or paused:return
+	if kind==0 and attack>0:return
+	if kind==1 and special>0:return
+	if kind==2 and energy<100:return
+	var victim=closest(player.position,foes)
+	if not victim:return
+	var dir=victim.node.position-player.position
+	player.rotation.y=atan2(dir.x,dir.z)
+	var power=POWER[hero]+int(profile.rank[hero])*4
+	var radius=REACH[hero]
+	if kind==0:
+		combo=combo%3+1 if chain>0 else 1
+		chain=1.15
+		if combo==3:power*=2
+		if hero==1:
+			var disk=torus(arena,player.position+Vector3.UP*1.25,.28,.035,fire)
+			var tw=disk.create_tween()
+			tw.tween_property(disk,"position",disk.position+dir.limit_length(radius),.21)
+			tw.tween_callback(disk.queue_free)
+	elif kind==1:
+		special=7
+		radius=6
+		power*=2
+		announce(SKILLS[hero])
+		match hero:
+			0:shield=3
+			1:
+				hp=min(maximum,hp+50)
+				for ally in friends:ally.hp=min(110,ally.hp+38)
+			2:
+				for enemy in foes:enemy.cd+=1.4
+			3:power*=2
+	else:
+		energy=0
+		radius=24
+		power*=6
+		shield=2
+		announce(SUPER[hero])
+	attack=.44 if hero!=2 else .56
+	tone_left=.16+kind*.18
+	for u in foes:
+		if u.hp>0 and player.position.distance_to(u.node.position)<=radius:
+			if kind==0 and hero==1 and u!=victim:continue
+			hurt(u,power)
+			if kind!=2:energy=min(100,energy+8)
+	effect(player.position+Vector3.UP*.13,1.9 if kind==0 else radius)
+
+func update_unit(u,dt):
+	var n=u.node
+	var ally=u.id<4
+	var target=closest(n.position,foes) if ally else null
+	if ally and not target:return
+	var dest=target.node.position if ally else player.position
+	dest.y=0
+	var dir=dest-n.position
+	var reach=2.1 if ally else (14.0 if u.archer else [2.2,3.1,4.2][u.id-4])
+	var moving=dir.length()>reach and u.wind<=0
+	n.rotation.y=lerp_angle(n.rotation.y,atan2(dir.x,dir.z),dt*8)
+	u.cd-=dt
+	u.swing=max(0,u.swing-dt)
+	var cycle=sin(clock*9+n.position.x)*.48 if moving else 0
+	for bone in ["thigh-1","thigh1","chest"]:
+		var index=u.rig.find_bone(bone)
+		var angle=Vector3(0,sin(u.swing*8)*.65,0) if bone=="chest" else Vector3(cycle if bone=="thigh1" else -cycle,0,0)
+		u.rig.set_bone_pose_rotation(index,rest_rotations[index]*Quaternion.from_euler(angle))
+	u.w.rotation.x=sin(u.swing*8)*1.45-u.wind*.58
+	u.w.position=Vector3(-.55,1.145,.235)-u.w.basis*Vector3.UP*1.065
+
+	u.tag.text=str(u.hp)
+	if moving:n.position+=dir.normalized()*dt*(2.65 if ally else 1.65+phase*.28)
+	if u.wind>0:
+		u.wind-=dt
+		if u.wind<=0:
+			var p=u.ring.position
+			u.ring.queue_free()
+			u.ring=null
+			u.swing=.39
+			effect(p,u.radius)
+			var damage=[13,25,28+phase*6][u.id-4]
+			if player.position.distance_to(p)<u.radius and dodge<=0 and shield<=0 and jump<.25:
+				hp=max(0,hp-damage)
+				flash.color.a=.35
+				tone_left=.32
+			for a in friends:
+				if a.node.position.distance_to(p)<u.radius:hurt(a,int(damage*.55))
+			u.cd=1.6-phase*.27
+	elif u.cd<=0 and not moving:
+		if ally:
+			hurt(target,min(target.hp-1,6+u.id))
+			u.cd=1.45
+			u.swing=.39
+		else:
+			u.count+=1
+			u.wind=.94-phase*.09
+			var slam=u.id==6 and u.count%2==0
+			u.radius=5.6 if slam else [1.65,2.5,2.8][u.id-4]
+			var center=n.position if slam else dest
+			u.ring=torus(arena,center+Vector3.UP*.065,u.radius,.068,hazard)
+			if u.id==6:announce("Shockwave • Jump!" if slam else "Hellfire • Dodge!")
+	for other in friends+foes:
+		if other==u or other.hp<=0:continue
+		var diff=n.position-other.node.position
+		if diff.length()<1.05 and u.wind<=0:n.position+=diff.normalized()*dt*1.5
+	n.position=n.position.limit_length(11.8)
+
+
+
+func panel(parent,x,y,w,h):
+	var p=Panel.new()
+	p.position=Vector2(x,y)
+	p.size=Vector2(w,h)
+	p.add_theme_stylebox_override("panel",style(Color("100e22e8"),gold))
+	parent.add_child(p)
+	return p
+
+func art(parent,region,rect):
+	var atlas=AtlasTexture.new()
+	atlas.atlas=portrait
+	atlas.region=region
+	var pic=TextureRect.new()
+	pic.texture=atlas
+	pic.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+	pic.position=rect.position
+	pic.size=rect.size
+	pic.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	parent.add_child(pic)
+
+func clear(parent):
+	for child in parent.get_children():
+		parent.remove_child(child)
+		child.queue_free()
+
+func lobby():
+	sunlight.light_color=Color("ffe0b2")
+	impact=null
+	seal=null
+	if arena:arena.queue_free()
+	arena=null
+	foes.clear()
+	friends.clear()
+	mode="lobby"
+	paused=false
+	hud.hide()
+	menu.show()
+	clear(menu)
+	player.position=Vector3.ZERO
+	jump=0
+	player.rotation=Vector3.ZERO
+	model.position.y=0
+	running=false
+	attack=0
+	save()
+	art(menu,Rect2(495,0,563,194),Rect2(456,0,368,127))
+	panel(menu,30,30,288,92)
+	art(menu,Rect2(1156+hero*79,388,76,86),Rect2(39,36,70,79))
+	label(menu,"Player001   •   Lv. %d\n%d / 100 XP" % [1+int(profile.xp/100),int(profile.xp)%100],Vector2(128,43),20,gold)
+	panel(menu,927,30,323,55)
+	label(menu,"%d  GOLD      %d  GEMS" % [profile.gold,profile.gems],Vector2(956,42),20,gold)
+	for i in 6:
+		var choice=["PLAY","UPGRADES","INVENTORY","QUESTS","SETTINGS","CONTROLS"][i]
+		var btn=button(menu,choice,Rect2(35,169+i*73,290 if i==0 else 246,60),start if i==0 else page.bind(choice))
+		if i==0:
+			btn.add_theme_stylebox_override("normal",style(Color("9e450a"),Color("ffdf79")))
+			btn.add_theme_font_size_override("font_size",26)
+	panel(menu,882,164,366,230)
+	label(menu,"CHOOSE YOUR HERO",Vector2(946,178),21,gold)
+	for i in 4:
+		var btn=button(menu,"",Rect2(897+i*86,224,78,93),select.bind(i))
+		art(btn,Rect2(1156+i*79,388,76,86),Rect2(3,4,72,85))
+		if i==hero:btn.add_theme_stylebox_override("normal",style(gold,Color.WHITE))
+	label(menu,"%s   •   %s   •   Rank %d\n%d HP     %d ATK     %s" % [NAMES[hero],ROLES[hero],profile.rank[hero]+1,LIFE[hero]+profile.rank[hero]*12,POWER[hero]+profile.rank[hero]*4,SKILLS[hero]],Vector2(906,327),17)
+	panel(menu,914,420,334,211)
+	art(menu,Rect2(1213,515,344,137),Rect2(922,429,318,119))
+	button(menu,"MISSIONS   /   %02d" % (mission+1),Rect2(940,556,284,58),campaign)
+	if mission>0:
+		panel(menu,922,429,318,72)
+		label(menu,MISSIONS[mission],Vector2(942,447),23,gold)
+	label(menu,MISSIONS[mission],Vector2(926,645),19,gold)
+	button(menu,"Turn   •   "+NAMES[hero],Rect2(519,635,242,53),func():running=not running)
+	label(menu,"Victories  %d     •     Defeated  %d" % [profile.wins,profile.kills],Vector2(40,651),18,gold)
+
+func page(title):
+	lobby()
+	var p=panel(menu,311,152,650,464)
+	label(p,title,Vector2(40,29),30,gold)
+	button(p,"BACK",Rect2(476,380,145,56),lobby)
+	var info=""
+	var action=""
+	var available=false
+	match title:
+		"UPGRADES":
+			var cost=80+40*profile.rank[hero]
+			info="%s   •   Rank %d / 10\n\nEach rank adds 12 health and 4 attack.\nBalance   %d gold" % [NAMES[hero],profile.rank[hero]+1,profile.gold]
+			action="Upgrade   •   %d gold" % cost if profile.rank[hero]<9 else "Max rank"
+			available=profile.gold>=cost and profile.rank[hero]<9
+		"INVENTORY":
+			info="Healing potions   × %d\n\nRestores 75 health in battle.\nBalance   %d gold    •    %d gems" % [profile.potions,profile.gold,profile.gems]
+			action="Buy potion   •   30 gold"
+			available=profile.gold>=30
+			button(p,"Buy 3   •   1 gem",Rect2(365,278,232,60),purchase.bind("gems")).disabled=profile.gems<1
+		"QUESTS":
+			info="Break the siege    •    %d / 10 enemies\nConquer Lanka    •    %d victories\nBest clear    •    %s" % [min(profile.kills,10),profile.wins,("%d s" % profile.best) if profile.best else "—"]
+			action="Claim 100 gold" if not profile.quest else "Reward claimed"
+			available=profile.kills>=10 and not profile.quest
+			button(p,"Daily   •   1 potion",Rect2(365,278,232,60),purchase.bind("daily")).disabled=profile.day==Time.get_date_string_from_system()
+		"SETTINGS":
+			info="Sound and rendering   •   30 FPS target"
+			action="Sound   "+("ON" if sound else "OFF")
+			available=true
+			button(p,"Light" if profile.lite else "Full resolution",Rect2(365,278,232,60),purchase.bind("lite"))
+		"CONTROLS":
+			info="WASD or left stick    •    Drag to look    •    L lock\nJ or click to strike    •    Chain 3 for double damage\nQ skill    •    R ultimate at 100 charge    •    H potion\nSpace dodge    •    F jump    •    Shift sprint\nEsc pause    •    Evade the red rings before impact.\n\n%s     /     %s" % [SKILLS[hero],SUPER[hero]]
+	label(p,info,Vector2(40,104),19)
+	if action:button(p,action,Rect2(40,278,300,60),purchase.bind(title)).disabled=not available
+
+func purchase(item):
+	var dest=item
+	match item:
+		"UPGRADES":
+			var cost=80+40*profile.rank[hero]
+			if profile.gold>=cost and profile.rank[hero]<9:
+				profile.gold-=cost
+				profile.rank[hero]+=1
+		"INVENTORY":
+			if profile.gold>=30:
+				profile.gold-=30
+				profile.potions+=1
+		"gems":
+			dest="INVENTORY"
+			if profile.gems>=1:
+				profile.gems-=1
+				profile.potions+=3
+		"QUESTS":
+			if not profile.quest and profile.kills>=10:
+				profile.gold+=100
+				profile.quest=true
+		"daily":
+			dest="QUESTS"
+			var today=Time.get_date_string_from_system()
+			if profile.day!=today:
+				profile.day=today
+				profile.potions+=1
+		"SETTINGS":
+			sound=not sound
+			profile.sound=sound
+		"lite":
+			dest="SETTINGS"
+			profile.lite=not profile.lite
+			get_viewport().scaling_3d_scale=.73 if profile.lite else 1.0
+	page(dest)
+
+func build_ui():
+	var canvas=CanvasLayer.new()
+	add_child(canvas)
+	ui=Control.new()
+	canvas.add_child(ui)
+	menu=Control.new()
+	hud=Control.new()
+	ui.add_child(hud)
+	ui.add_child(menu)
+	for node in [ui,menu,hud]:
+		node.size=Vector2(1280,720)
+		node.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	flash=ColorRect.new()
+	flash.size=ui.size
+	flash.color=Color(1,0,0,0)
+	flash.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	hud.add_child(flash)
+	panel(hud,22,20,309,126)
+	status=label(hud,"",Vector2(38,29),18,gold)
+	for i in 4:
+		var g=ProgressBar.new()
+		g.position=Vector2(39,65+i*24) if i<3 else Vector2(397,74)
+		g.size=Vector2(270 if i<3 else 482,14)
+		g.show_percentage=false
+		var track=StyleBoxFlat.new()
+		track.bg_color=Color("291e2b")
+		g.add_theme_stylebox_override("background",track)
+		g.add_theme_stylebox_override("fill",StyleBoxFlat.new())
+		g.get_theme_stylebox("fill").bg_color=Color(["df4149","53d6a3","459ffd","bd202c"][i])
+		hud.add_child(g)
+		g.size.y=13
+		gauges.append(g)
+	banner=label(hud,"",Vector2(397,30),23,gold)
+	notice=label(hud,"",Vector2(0,542),26)
+	notice.size.x=1280
+	notice.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	notice.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	combo_text=label(hud,"",Vector2(35,159),18)
+	radar=panel(hud,1104,20,150,150)
+	radar.draw.connect(draw_map)
+	stick=Control.new()
+	stick.position=Vector2(142,562)
+	stick.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	hud.add_child(stick)
+	stick.draw.connect(draw_stick)
+	var cmds=[["Strike",1100,562,150,111,cast.bind(0)],["Skill",928,564,152,66,cast.bind(1)],["Ultimate",1036,469,205,72,cast.bind(2)],["Dodge",885,639,180,61,evade],["Jump",762,639,111,61,leap],["Potion",1094,392,150,58,heal],["Lock",1104,182,150,56,toggle_lock],["Pause",949,29,134,57,pause_game]]
+	for c in cmds:
+		var b=button(hud,c[0],Rect2(c[1],c[2],c[3],c[4]),c[5])
+		b.focus_mode=Control.FOCUS_NONE
+		actions.append(b)
+	actions[0].add_theme_stylebox_override("normal",style(Color("9b4209"),gold))
+	hazard=mat(Color("ff1515"))
+	hazard.emission_enabled=true
+	hazard.emission=Color("ff1200")
+	hazard.emission_energy_multiplier=3
+	load_profile()
+	select(hero)
+
+func draw_map():
+	var mid=Vector2(75,75)
+	radar.draw_arc(mid,68,0,TAU,64,gold,1.5)
+	for u in friends+foes+[{"node":player,"hp":hp,"id":-1}]:
+		if u.hp<=0:continue
+		var v=u.node.position.rotated(Vector3.UP,-yaw)
+		radar.draw_circle(mid+Vector2(v.x,v.z)*5.4,5 if u.id<0 else 3,Color.WHITE if u.id<0 else (Color.CYAN if u.id<4 else Color.ORANGE_RED))
+
+func draw_stick():
+	stick.draw_circle(Vector2.ZERO,96,Color("100e22aa"))
+	stick.draw_arc(Vector2.ZERO,96,0,TAU,64,gold,3)
+	stick.draw_circle(move_input*63,34,Color("e8c78daf"))
+
+func start():
+	if arena:arena.queue_free()
+	impact=null
+	storm=3
+	sunlight.light_color=Color(["ffe0b2","ff9165","94bdff","ed79a2"][mission])
+	arena=Node3D.new()
+	add_child(arena)
+	foes.clear()
+	friends.clear()
+	menu.hide()
+	hud.show()
+	mode="game"
+	paused=false
+	stage=0
+	maximum=LIFE[hero]+int(profile.rank[hero])*12
+	hp=maximum
+	energy=0
+	stamina=100
+	attack=0
+	special=0
+	dodge=0
+	jump=0
+	chain=0
+	shield=0
+	elapsed=0
+	pitch=0
+	locked=true
+	player.rotation.y=PI
+	for i in 4:
+		if i!=hero and mission!=3:unit(i,Vector3.ZERO,110,.92)
+	spawn_wave()
+
+func pause_game():
+	if mode!="game":return
+	paused=not paused
+	if paused:overlay("PAUSED","Red rings mark incoming strikes. Jump or dodge.")
+	else:
+		menu.hide()
+		hud.show()
+
+func overlay(title,msg):
+	hud.hide()
+	move_input=Vector2.ZERO
+	finger=-1
+	clear(menu)
+	menu.show()
+	var p=panel(menu,313,202,654,305)
+	label(p,title,Vector2(50,37),32,gold)
+	label(p,msg,Vector2(50,110),19)
+	button(p,"Resume" if paused else "Replay",Rect2(50,205,251,62),pause_game if paused else start)
+	button(p,"Lobby",Rect2(349,205,251,62),lobby)
+
+func finish(won):
+	if mode!="game":return
+	mode="result"
+	if won:
+		profile.open=max(profile.open,min(3,mission+1))
+		profile.gold+=150+mission*75
+		profile.gems+=2
+		profile.xp+=100
+		profile.wins+=1
+		if not profile.best or elapsed<profile.best:profile.best=ceil(elapsed)
+	save()
+	overlay("LANKA LIBERATED" if won else "DEFEAT",("+%d gold     +2 gems     +100 XP     •     %d seconds" % [150+mission*75,elapsed]) if won else "Your earned gold and experience are safe.")
+
+func evade():
+	if stamina>=25 and dodge<=0:
+		dodge=.33
+		stamina-=25
+
+func leap():
+	if jump<=0:jump=.72
+
+func heal():
+	if profile.potions>0 and hp<maximum:
+		hp=min(maximum,hp+75)
+		profile.potions-=1
+		save()
+
+func toggle_lock():
+	locked=not locked
+
+func _input(e):
+	if mode!="game":return
+	if e is InputEventKey and e.pressed and not e.echo and e.keycode==KEY_ESCAPE:
+		pause_game()
+		return
+	if paused:return
+	if e is InputEventScreenTouch:
+		if e.pressed:
+			for b in actions:
+				if b.get_global_rect().has_point(e.position):
+					get_viewport().set_input_as_handled()
+					b.pressed.emit()
+					return
+		if e.pressed and e.position.distance_to(stick.position)<126:
+			finger=e.index
+			move_input=((e.position-stick.position)/70).limit_length()
+		elif not e.pressed and finger==e.index:
+			finger=-1
+			move_input=Vector2.ZERO
+	if e is InputEventScreenDrag and e.index==finger:
+		move_input=((e.position-stick.position)/70).limit_length()
+	if e is InputEventKey and e.pressed and not e.echo:
+		match e.keycode:
+			KEY_SPACE:evade()
+			KEY_F:leap()
+			KEY_J:cast(0)
+			KEY_Q:cast(1)
+			KEY_R:cast(2)
+			KEY_H:heal()
+			KEY_L:toggle_lock()
+
+func _unhandled_input(e):
+	if mode!="game" or paused:return
+	if e is InputEventMouseButton and e.button_index==1 and e.pressed and e.device!=-1:cast(0)
+	if (e is InputEventMouseMotion and e.button_mask!=0 and e.device!=-1) or (e is InputEventScreenDrag and e.index!=finger):
+		locked=false
+		yaw-=e.relative.x*.006
+		pitch=clamp(pitch+e.relative.y*.01,-1,3)
+
+
+
+func battle(dt):
+	elapsed+=dt
+	mission_tick(dt)
+	attack=max(0,attack-dt)
+	dodge=max(0,dodge-dt)
+	special=max(0,special-dt)
+	jump=max(0,jump-dt)
+	shield=max(0,shield-dt)
+	chain=max(0,chain-dt)
+	message_time-=dt
+	flash.color.a=max(0,flash.color.a-dt)
+	var input_vec=(Input.get_vector("ui_left","ui_right","ui_up","ui_down")+move_input+Vector2(held(KEY_D,"D")-held(KEY_A,"A"),held(KEY_S,"S")-held(KEY_W,"W"))).limit_length()
+	var movement=Vector3(input_vec.x,0,input_vec.y).rotated(Vector3.UP,yaw)
+	var sprint=(Input.is_key_pressed(KEY_SHIFT) or move_input.length()>.95) and stamina>5 and movement.length()>.1
+	stamina=clamp(stamina+dt*(-12 if sprint else 18),0,100)
+	if dodge>0 and movement.length()<.1:movement=Vector3.RIGHT.rotated(Vector3.UP,yaw)
+	player.position=(player.position+movement*dt*(10 if dodge>0 else (5 if sprint else 3.45))).limit_length(11.6)
+	running=movement.length()>.1
+	var victim=closest(player.position,foes)
+	if victim:
+		var dir=victim.node.position-player.position
+		if locked and dir.length()>.8:yaw=lerp_angle(yaw,atan2(-dir.x,-dir.z),dt*5)
+		var face=dir if locked or attack>0 else movement
+		if face.length()>.1:player.rotation.y=lerp_angle(player.rotation.y,atan2(face.x,face.z),dt*12)
+	if stage==3 and foes[0].hp>0:
+		var next=3 if foes[0].hp<=foes[0].max*.3 else (2 if foes[0].hp<=foes[0].max*.665 else 1)
+		if next>phase:
+			phase=next
+			announce("RAVANA    •    PHASE %d" % phase)
+			for s in [-1,1]:unit(4,Vector3(s*5,0,-4),240,1)
+	for u in foes+friends:
+		if u.hp>0:update_unit(u,dt)
+	if hp<=0:
+		finish(false)
+		return
+	if not closest(player.position,foes) and (mission!=2 or capture>=15):
+		if stage==3:
+			finish(true)
+			return
+		for u in foes:u.node.queue_free()
+		foes.clear()
+		stage+=1
+		spawn_wave()
+		save()
+	var anchor=player.position
+	var dist=7.5 if stage==3 else 5.8
+	camera.position=anchor+Vector3(sin(yaw)*dist,3.35+pitch,cos(yaw)*dist)
+	camera.look_at(anchor+Vector3.UP*(1.64 if stage==3 else 1.06))
+	status.text="%s    %d / %d    %s" % [NAMES[hero],hp,maximum,"Ward" if shield>0 else ""]
+	notice.visible=message_time>0
+	var remaining=0
+	for u in foes:
+		if u.hp>0:remaining+=1
+	banner.text="%d / 4     %s     •     %s" % [stage+1,CHAPTER[stage],"Phase %d" % phase if stage==3 and foes[0].hp>0 else "%d enemies" % remaining]
+	if mission==2 and capture<15:banner.text="Hold the gold circle     %d / 15 s" % capture
+	gauges[0].value=100.0*hp/maximum
+	gauges[1].value=stamina
+	gauges[2].value=energy
+	gauges[3].visible=stage>=2 and foes[0].hp>0
+	gauges[3].value=100.0*foes[0].hp/foes[0].max
+	combo_text.text=""
+	for a in friends:combo_text.text+="%s   %d HP\n" % [NAMES[a.id],a.hp]
+	if chain>0:combo_text.text+="Combo   ×%d" % combo
+	actions[1].text="%ds" % ceil(special) if special>0 else "Skill  Q"
+	actions[2].text=SUPER[hero] if energy>=100 else "Ultimate   %d%%" % energy
+	actions[5].text="Heal   ×%d" % profile.potions
+	actions[6].text="Unlock" if locked else "Lock"
+	stick.queue_redraw()
+	radar.queue_redraw()
+
+func verify():
+	for item in ["UPGRADES","INVENTORY","QUESTS","CONTROLS","SETTINGS"]:page(item)
+	campaign()
+	purchase("daily")
+	purchase("daily")
+	assert(profile.potions==3)
+	purchase("INVENTORY")
+	assert(profile.gold==70 and profile.potions==4)
+	for id in 4:
+		mission=id
+		select(id)
+		start()
+		pause_game()
+		cast(0)
+		assert(attack==0)
+		pause_game()
+		evade()
+		assert(stamina==75)
+		var seen=0
+		for tick in 9600:
+			if mode!="game":break
+			var target=closest(player.position,foes)
+			if target:
+				player.position=player.position.move_toward(target.node.position, .105) if player.position.distance_to(target.node.position)>2 else player.position
+				if player.position.distance_to(target.node.position)<3:
+					cast(0)
+					cast(1)
+					cast(2)
+				if hp<90:heal()
+				for enemy in foes:
+					if enemy.wind>0 and enemy.wind<.19:leap()
+			if mission==2 and not target:player.position=Vector3.ZERO
+			if impact and storm<.2:leap()
+			battle(1.0/30)
+			seen=max(seen,phase)
+			if tick%60==0:await get_tree().process_frame
+		print(NAMES[id]," stage ",stage," phase ",seen," time ",elapsed," hp ",hp)
+		assert(mode=="result" and hp>0 and seen==3)
+		lobby()
+		await get_tree().process_frame
+	assert(int(JSON.parse_string(FileAccess.get_file_as_string("user://trial-test.json")).wins)==4)
+	assert(profile.open==3)
+	purchase("UPGRADES")
+	assert(profile.rank[hero]==1)
+	start()
+	hp=1
+	for i in 600:
+		battle(.033)
+		if mode=="result":break
+	assert(hp==0 and mode=="result")
+	start()
+	assert(hp==maximum)
+	lobby()
+	await get_tree().process_frame
+	print("VERIFY_OK")
+	get_tree().quit()
+
+
+
+const MISSIONS=["The Fall of Lanka","Rain of Fire","The Last Sanctuary","The Ten Crowns"]
+const RULES=["Break the gates and defeat Ravana.","Dodge falling fire marked by red rings.","Hold the central seal for 15 seconds in each wave.","Fight alone against the king and his elite guard."]
+var mission=0
+var storm=0.0
+var impact=null
+var seal=null
+var capture=0.0
+var sunlight:DirectionalLight3D
+var music_time=0.0
+
+func campaign():
+	lobby()
+	var p=panel(menu,262,100,756,527)
+	label(p,"THE LANKA CAMPAIGN",Vector2(36,24),28,gold)
+	for i in 4:
+		var btn=button(p,"%02d     %s" % [i+1,MISSIONS[i]],Rect2(32,85+i*86,304,64),choose_mission.bind(i))
+		btn.disabled=i>profile.open
+		label(p,("Win the previous battle to unlock." if btn.disabled else RULES[i].replace("15 seconds","15 seconds
+")),Vector2(355,94+i*86),15)
+	button(p,"Back",Rect2(532,442,185,55),lobby)
+
+func choose_mission(i):
+	mission=i
+	lobby()
+
+func mission_tick(dt):
+	if mission==2 and capture<15:
+		if player.position.length()<4.5:capture+=dt
+		if capture>=15:
+			seal.hide()
+			announce("Sanctuary secured")
+	if mission==1 or mission==3:
+		storm-=dt
+		if impact and storm<=0:
+			var center=impact.position
+			if player.position.distance_to(center)<2.3 and dodge<=0 and shield<=0 and jump<.25:
+				hp=max(0,hp-29)
+				flash.color.a=.38
+			effect(center,2.3)
+			impact.queue_free()
+			impact=null
+			storm=2.4 if mission==1 else 1.65
+		elif not impact and storm<=0:
+			impact=torus(arena,player.position+Vector3.UP*.12,2.3,.09,hazard)
+			var meteor=sphere(impact,Vector3.UP*8,Vector3.ONE*.66,fire)
+			meteor.create_tween().tween_property(meteor,"position:y",0.0,.95)
+			storm=.95
 
